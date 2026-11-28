@@ -8,7 +8,7 @@
      المندوب هو اللي بيسجل الطرود وبيعلّم عليها بنفسه، لنفسه
      وللمشرف/الأدمن بتاعه.
    - الحسابات: إسلام هو الأدمن الوحيد (بيتعمل لوحده أول مرة،
-     islam / islam — وغيّر كلمة السر من الإعدادات)، والباقي
+     ESLAM / 2287 — وغيّر كلمة السر من الإعدادات)، والباقي
      مستخدمين عاديين من غير اختيار دور عند التسجيل. كل مستخدم
      يقدر يضيف مستخدم تحته، وبيشوف شغله وشغل اللي تحته بس.
      الأدمن بيشوف الكل. اللي بيظهر في التطبيق هو الاسم بس
@@ -222,7 +222,7 @@
   function getSessionId() { try { return localStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; } }
   function setSessionId(id) { try { if (id) localStorage.setItem(SESSION_KEY, id); else localStorage.removeItem(SESSION_KEY); } catch (e) {} }
 
-  var ROLE_LABEL = { main_admin: 'الأدمن', courier: '' };
+  var ROLE_LABEL = { main_admin: 'الأدمن الرئيسي', admin: 'أدمن', courier: '' };
   // النموذج النهائي للحسابات (28 نوفمبر 2026): إسلام هو الأدمن
   // الوحيد، والباقي كلهم مستخدمين عاديين — مفيش "أدمن فرعي" ولا
   // اختيار دور عند التسجيل. كل مستخدم يقدر يضيف مستخدم تحته،
@@ -332,14 +332,16 @@
     }
     return out;
   }
+  function isMainAdmin(u) { return !!u && u.role === 'main_admin'; }
+  function isAdmin(u) { return !!u && (u.role === 'main_admin' || u.role === 'admin'); }
   function visibleUserIds(me, users) {
     if (!me) return [];
-    if (me.role === 'main_admin') return users.map(function (u) { return u.id; });
+    if (isAdmin(me)) return users.map(function (u) { return u.id; });
     return descendantsOf(users, me.id); // أنا + اللي تحتي
   }
   function visibleParcels(me, users, parcels) {
     if (!me) return [];
-    if (me.role === 'main_admin') return parcels;
+    if (isAdmin(me)) return parcels;
     var ids = visibleUserIds(me, users);
     return parcels.filter(function (p) {
       return ids.indexOf(p.assigned_to) !== -1 || ids.indexOf(p.created_by) !== -1 || ids.indexOf(p.handed_to) !== -1;
@@ -396,12 +398,63 @@
     return { kml: totalKm / totalL, km: totalKm, litres: totalL, points: logs.length };
   }
 
+  /* ---------- كيلومترات اليوم ومصدرها ---------- */
+  var DISTANCE_SOURCE_LABEL = { gps: 'GPS', odometer: 'فرق العداد', manual: 'يدوي', planned: 'مخططة', areas: 'تقدير بالمناطق' };
+  function dayKmInfo(trips) {
+    var km = 0, by = {};
+    (trips || []).forEach(function (t) {
+      var d = num(t.distance_km); km += d;
+      var k = t.distance_source || 'manual';
+      by[k] = (by[k] || 0) + d;
+    });
+    var parts = Object.keys(by).map(function (k) { return (DISTANCE_SOURCE_LABEL[k] || k) + ': ' + fmt(by[k]) + ' كم'; });
+    return { km: km, bySource: by, label: parts.join('، ') };
+  }
+
+  /* ---------- تكلفة البنزين الفعلية لكل كم — "التعبئة بتتقسم على الأيام" ----------
+     بناخد آخر دورة تعبئة مكتملة (من تعبئة للتعبئة اللي بعدها):
+     - بالعداد: مبلغ التعبئة الأولى ÷ الكيلومترات بين قراءتي العداد.
+     - بالمشاوير: مبلغ التعبئة الأولى ÷ الكيلومترات اللي اتسجلت بين التعبئتين.
+     ليه مش "مبلغ آخر تعبئة ÷ الكيلومترات من ساعتها"؟ لأن التانك لسه فيه
+     بنزين — القسمة دي بتحمّل أول يوم تمن التانك كله. الدورة المكتملة هي
+     الرقم الصح، وبيتطبق على الأيام اللي بعدها لحد التعبئة الجاية.
+     لو لسه مفيش دورتين (تعبئة واحدة بس)، بنرجع null والتقرير بيستخدم
+     تقدير السعر ÷ كم/لتر — فاليوم اللي فيه كيلومترات من غير تعبئة
+     بيظهر فيه تكلفة بنزين برضه، مش صفر. */
+  function actualFuelPerKm(userId, fuelLogs, trips) {
+    var logs = (fuelLogs || []).filter(function (f) { return f.user_id === userId && num(f.amount) > 0; })
+      .sort(function (a, b) { return String(a.logged_at).localeCompare(String(b.logged_at)); });
+    if (logs.length < 2) return null;
+    var last = logs[logs.length - 1], prev = logs[logs.length - 2];
+    var kmBetween = null, method = '';
+    if (prev.odometer_km != null && last.odometer_km != null) {
+      kmBetween = num(last.odometer_km) - num(prev.odometer_km);
+      method = 'odometer';
+    } else {
+      var from = new Date((prev.logged_at || '').slice(0, 10) + 'T00:00:00').getTime();
+      var to = new Date((last.logged_at || '').slice(0, 10) + 'T00:00:00').getTime();
+      kmBetween = 0;
+      (trips || []).forEach(function (t) {
+        if (t.user_id !== userId) return;
+        var day = new Date((t.started_at || '').slice(0, 10) + 'T00:00:00').getTime();
+        if (day >= from && day <= to) kmBetween += num(t.distance_km);
+      });
+      method = 'trips';
+    }
+    if (!(kmBetween > 0)) return null;
+    return {
+      perKm: num(prev.amount) / kmBetween, method: method,
+      note: 'من تعبئة ' + fmtInt(prev.amount) + ' جنيه ÷ ' + fmt(kmBetween) + ' كم لحد التعبئة اللي بعدها'
+    };
+  }
+
   /* ---------- حساب التكلفة ---------- */
   // بيرجع تفصيلة التكلفة لمسافة معينة، مع مصدر كل رقم.
-  function costBreakdown(vehicle, km, maintPerKm, otherExpenses, days) {
+  function costBreakdown(vehicle, km, maintPerKm, otherExpenses, days, fuelPerKmOverride) {
     var kml = vehicle.km_per_litre || DEFAULT_KML[vehicle.vehicle_type] || 30;
     var price = vehicle.fuel_price_per_litre || FUEL_PRICES['92'];
-    var fuelPerKm = price / kml;
+    // لو فيه تكلفة فعلية من التعبئات (actualFuelPerKm) بتتغلب على التقدير
+    var fuelPerKm = (fuelPerKmOverride != null && fuelPerKmOverride > 0) ? fuelPerKmOverride : price / kml;
     var fuel = km * fuelPerKm;
     var maint = (maintPerKm != null) ? km * maintPerKm : 0;
     var deprPerKm = null, depr = 0, deprNote = '';
@@ -414,7 +467,7 @@
       deprNote = 'حصة يومية من الإهلاك الشهري';
     }
     return {
-      km: km, kml: kml, price: price, fuelPerKm: fuelPerKm, fuel: fuel,
+      km: km, kml: kml, price: price, fuelPerKm: fuelPerKm, fuel: fuel, fuelMethod: (fuelPerKmOverride != null && fuelPerKmOverride > 0) ? 'actual' : 'estimate',
       maintPerKm: maintPerKm, maint: maint,
       deprPerKm: deprPerKm, depr: depr, deprNote: deprNote,
       other: otherExpenses || 0,
@@ -448,7 +501,7 @@
 
   function showScreen(name) {
     // الأدمن مشرف بس: شاشات التوصيل والمركبة والتكاليف مش بتاعته
-    if (currentUser && currentUser.role === 'main_admin' &&
+    if (currentUser && isAdmin(currentUser) &&
         ['costs', 'trip', 'fuel', 'expenses', 'vehicle', 'scan', 'parcel-add'].indexOf(name) !== -1) {
       name = 'home';
     }
@@ -676,10 +729,35 @@
      الأدمن مشرف بس: ما بيلفش بموتوسيكل ولا عربية ولا بيوصّل. */
   function ensureMainAdmin() {
     return dbGetAll('users').then(function (users) {
-      if (users.length) return users;
-      return createUserRecord({ name: 'إسلام', username: 'islam', password: 'islam', role: 'main_admin', vehicle: null, active: true }).then(function () {
-        return dbGetAll('users');
+      if (!users.length) {
+        return createUserRecord({ name: 'ESLAM', username: 'ESLAM', password: '2287', role: 'main_admin', vehicle: null, active: true }).then(function () {
+          return dbGetAll('users');
+        });
+      }
+      // ترحيل: نسخة قديمة عملت الأدمن islam/islam — حوّله لـ ESLAM/2287
+      // (ومتسيبش حساب أدمن تاني وراه، وislam/islam ميدخلش تاني).
+      var old = null, clash = null;
+      users.forEach(function (u) {
+        if (u.role === 'main_admin' && normalizeUsername(u.username) === 'islam') old = u;
+        else if (normalizeUsername(u.username) === 'eslam' && u.role !== 'main_admin') clash = u;
       });
+      if (!old) return users;
+      var chain = Promise.resolve();
+      if (clash) {
+        // حد تاني واخد اسم ESLAM بالصدفة — اديله اسم مميز بالأرقام الأول
+        chain = chain.then(function () {
+          clash.username = suggestUsername('eslam', users);
+          clash.updated_at = new Date().toISOString();
+          return saveRecord('users', clash);
+        });
+      }
+      return chain.then(function () {
+        return hashPassword('2287').then(function (h) {
+          old.username = 'ESLAM'; old.display_name = 'ESLAM'; old.password_hash = h;
+          old.active = true; old.updated_at = new Date().toISOString();
+          return saveRecord('users', old);
+        });
+      }).then(function () { return dbGetAll('users'); });
     });
   }
 
@@ -695,10 +773,27 @@
     });
   }
 
+  /* ---------- تطبيع اسم المستخدم (عشان محدش يتلغبط) ----------
+     المقارنة بتتم على الشكل المطبّع، والاسم الظاهر (display_name)
+     بيفضل زي ما اتكتب بالظبط:
+     - إنجليزي: مش فارق كابيتال ولا سمول (Islam = islam = ISLAM).
+     - عربي: أ / إ / آ / ٱ = ا، ة = ه، ى = ي، ؤ = و، ئ = ي،
+       وبيتشال التشكيل كله (فتحة/ضمة/كسرة/تنوين/شدة/سكون/مدة)
+       والمدّة (ـ). فـ "إسلام" = "اسلام" = "إسلآم".
+     - عربي أو إنجليزي — الاتنين متاحين، مفيش إجبار على لغة. */
+  function normalizeUsername(u) {
+    var s = String(u == null ? '' : u).trim().toLowerCase();
+    var map = { 'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ٱ': 'ا', 'ة': 'ه', 'ى': 'ي', 'ؤ': 'و', 'ئ': 'ي' };
+    s = s.replace(/[أإآٱةىؤئ]/g, function (c) { return map[c]; });
+    s = s.replace(/[\u064B-\u0655\u0670\u0640]/g, '');
+    return s;
+  }
+
   function doLogin(username, password, msgEl) {
     return dbGetAll('users').then(function (users) {
       var u = null;
-      users.forEach(function (x) { if (x.username.toLowerCase() === String(username).trim().toLowerCase()) u = x; });
+      var want = normalizeUsername(username);
+      users.forEach(function (x) { if (normalizeUsername(x.username) === want) u = x; });
       if (!u) { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; return false; }
       if (u.active === false) { msgEl.textContent = 'حسابك لسه متفعلش — الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها ادخل تاني.'; msgEl.className = 'form-msg err'; return false; }
       return hashPassword(password).then(function (h) {
@@ -713,8 +808,8 @@
   /* اقتراح اسم مستخدم مميز لو الاسم متاخد: islam2، islam3… */
   function suggestUsername(base, users) {
     var taken = {};
-    users.forEach(function (u) { taken[u.username.toLowerCase()] = true; });
-    var b = String(base).trim().toLowerCase();
+    users.forEach(function (u) { taken[normalizeUsername(u.username)] = true; });
+    var b = normalizeUsername(base);
     if (!taken[b]) return b;
     for (var n = 2; n < 1000; n++) { if (!taken[b + n]) return b + n; }
     return b + Date.now().toString().slice(-4);
@@ -738,7 +833,7 @@
     return dbGetAll('users').then(function (users) {
       if (users.length) { alert('فيه حسابات موجودة أصلًا — امسح كل البيانات من الإعدادات الأول لو عايز تبدأ بالتجريبي.'); return false; }
       var islam, omar, mohamed;
-      return createUserRecord({ name: 'إسلام', username: 'islam', password: 'islam', role: 'main_admin', vehicle: null, active: true })
+      return createUserRecord({ name: 'ESLAM', username: 'ESLAM', password: '2287', role: 'main_admin', vehicle: null, active: true })
         .then(function (u) { islam = u; return createUserRecord({ name: 'عمر', username: 'omar', password: 'omar123', role: 'courier', parent_id: islam.id, vehicle: 'motorcycle' }); })
         .then(function (u) { omar = u; return createUserRecord({ name: 'محمد', username: 'mohamed', password: 'mohamed123', role: 'courier', parent_id: islam.id, vehicle: 'car' }); })
         .then(function (u) {
@@ -809,7 +904,7 @@
             return chain2;
           }).then(function () {
             setSessionId(islam.id); currentUser = islam;
-            alert('البيانات التجريبية جاهزة ✅\n\nدخول الأدمن: islam / islam\nدخول عمر: omar / omar123\nدخول محمد: mohamed / mohamed123\n\nفيه 20 طرد: 10 لعمر و10 لمحمد، و3 من طرود عمر متعلمين "اتسلم".');
+            alert('البيانات التجريبية جاهزة ✅\n\nدخول الأدمن: ESLAM / 2287\nدخول عمر: omar / omar123\nدخول محمد: mohamed / mohamed123\n\nفيه 20 طرد: 10 لعمر و10 لمحمد، و3 من طرود عمر متعلمين "اتسلم".');
             showScreen('home');
             return true;
           });
@@ -824,15 +919,17 @@
   function renderHome() {
     if (!currentUser) return;
     applyUiText();
-    var isAdmin = currentUser.role === 'main_admin';
+    var adminView = isAdmin(currentUser);
     $('#home-hello').textContent = 'أهلاً بيك يا ' + currentUser.display_name;
-    $('#home-role').textContent = isAdmin
-      ? 'الأدمن — بتتابع كل الشغل، مش بتلف ولا بتوصّل'
-      : 'بتشوف شغلك وشغل اللي تحتك';
+    $('#home-role').textContent = isMainAdmin(currentUser)
+      ? 'الأدمن الرئيسي — بتتابع كل الشغل، مش بتلف ولا بتوصّل'
+      : (currentUser.role === 'admin'
+        ? 'أدمن — بتتابع كل الشغل، مش بتلف ولا بتوصّل'
+        : 'بتشوف شغلك وشغل اللي تحتك');
     var assignBtn = $('#home-assign-btn'); if (assignBtn) assignBtn.style.display = '';
     var usersBtn = $('#home-users-btn'); if (usersBtn) usersBtn.style.display = '';
-    var costsBtn = $('#home-costs-btn'); if (costsBtn) costsBtn.style.display = isAdmin ? 'none' : '';
-    var navAdd = $('#nav-parcel-add'); if (navAdd) navAdd.style.display = isAdmin ? 'none' : '';
+    var costsBtn = $('#home-costs-btn'); if (costsBtn) costsBtn.style.display = adminView ? 'none' : '';
+    var navAdd = $('#nav-parcel-add'); if (navAdd) navAdd.style.display = adminView ? 'none' : '';
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses')]).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2];
       var mine = visibleParcels(currentUser, users, parcels);
@@ -1217,14 +1314,16 @@
       var visible = users.filter(function (u) { return ids.indexOf(u.id) !== -1; });
       var note = $('#users-note');
       if (note) {
-        note.textContent = currentUser.role === 'main_admin'
-          ? 'انت الأدمن وشايف الكل: ' + users.length + ' مستخدم. كل واحد بيشوف شغله وشغل اللي تحته بس.'
-          : 'انت شايف ' + visible.length + ' من اللي تحتك — كل واحد بيشوف شغله وشغل اللي تحته بس.';
+        note.textContent = isMainAdmin(currentUser)
+          ? 'انت الأدمن الرئيسي وشايف الكل: ' + users.length + ' مستخدم. كل واحد بيشوف شغله وشغل اللي تحته بس.'
+          : (currentUser.role === 'admin'
+            ? 'انت أدمن وشايف الكل: ' + users.length + ' مستخدم. كل واحد بيشوف شغله وشغل اللي تحته بس.'
+            : 'انت شايف ' + visible.length + ' من اللي تحتك — كل واحد بيشوف شغله وشغل اللي تحته بس.');
       }
       // حسابات جديدة مستنية التفعيل (للأدمن بس)
       var pendingEl = $('#users-pending');
       if (pendingEl) {
-        if (currentUser.role === 'main_admin') {
+        if (isMainAdmin(currentUser)) {
           var pending = users.filter(function (u) { return u.active === false; });
           if (pending.length) {
             var parentOpts = users.filter(function (u) { return u.active !== false; }).map(function (u) {
@@ -1261,7 +1360,7 @@
       visible.forEach(function (u) {
         var k = u.parent_id || 'root';
         // للي مش أدمن: الشجرة بتبدأ بيه هو (اللي فوقه مش ظاهر له أصلًا)
-        if (currentUser.role !== 'main_admin' && u.id === currentUser.id) k = 'root';
+        if (!isAdmin(currentUser) && u.id === currentUser.id) k = 'root';
         (byParent[k] = byParent[k] || []).push(u);
       });
       function treeHtml(parentId, depth) {
@@ -1269,12 +1368,65 @@
         if (!kids.length) return '';
         return '<ul class="list' + (depth ? ' tree' : '') + '">' + kids.map(function (u) {
           var me = u.id === currentUser.id ? ' (انت)' : '';
-          return '<li><div class="title">' + esc(u.display_name) + me + (u.role === 'main_admin' ? ' • الأدمن' : '') + '</div>' +
+          var badge = u.role === 'main_admin' ? ' • الأدمن الرئيسي' : (u.role === 'admin' ? ' • أدمن' : '');
+          // الترقية/التنزيل للأدمن الرئيسي بس — ومستحيل تنزيل الأدمن الرئيسي
+          var adminBtns = '';
+          if (isMainAdmin(currentUser) && u.id !== currentUser.id) {
+            if (u.role === 'courier') adminBtns = ' <button type="button" class="btn btn-secondary" data-promote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⭐ خليه أدمن</button>';
+            else if (u.role === 'admin') adminBtns = ' <button type="button" class="btn btn-secondary" data-demote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⬇️ شيل الأدمن</button>';
+          }
+          return '<li><div class="title">' + esc(u.display_name) + me + badge + '</div>' +
+            (adminBtns ? '<div style="margin:4px 0 8px">' + adminBtns + '</div>' : '') +
             treeHtml(u.id, depth + 1) + '</li>';
         }).join('') + '</ul>';
       }
       $('#users-tree').innerHTML = treeHtml('root', 0) || '<p class="empty-state">مفيش مستخدمين ظاهرين لك.</p>';
+      // أزرار الترقية/التنزيل (للأدمن الرئيسي بس — مربوطة هنا عشان الشجرة بتترسم من جديد كل مرة)
+      var treeEl = $('#users-tree');
+      if (treeEl && !treeEl.dataset.adminBound) {
+        treeEl.dataset.adminBound = '1';
+        treeEl.addEventListener('click', function (e) {
+          var pr = e.target.closest('[data-promote-user]');
+          var dm = e.target.closest('[data-demote-user]');
+          if (pr) promoteToAdmin(pr.dataset.promoteUser);
+          else if (dm) demoteAdmin(dm.dataset.demoteUser);
+        });
+      }
       var addBtn = $('#users-add-btn'); if (addBtn) addBtn.style.display = '';
+    });
+  }
+  /* ---------- ترقية مستخدم لأدمن / تنزيل أدمن لمستخدم عادي ----------
+     للأدمن الرئيسي بس. الأدمن المشارك بيشوف كل حاجة زي الأدمن الرئيسي
+     (كل المستخدمين والطرود والتقارير) بس مشرف بس — مفيش توصيل مفروض
+     عليه. مستحيل تنزيل الأدمن الرئيسي (ESLAM)، ومستحيل تنزيل آخر
+     أدمن (لازم يفضل أدمن واحد على الأقل). */
+  function promoteToAdmin(userId) {
+    if (!isMainAdmin(currentUser)) { alert('الترقية للأدمن الرئيسي بس.'); return; }
+    dbGet('users', userId).then(function (u) {
+      if (!u) return;
+      if (u.role === 'main_admin') { alert('ده الأدمن الرئيسي أصلًا.'); return; }
+      if (u.role === 'admin') { alert('ده أدمن أصلًا.'); return; }
+      u.role = 'admin'; u.active = true; u.updated_at = new Date().toISOString();
+      return saveRecord('users', u);
+    }).then(function () {
+      alert('✅ بقى أدمن — هيشوف كل المستخدمين والطرود والتقارير زيك، ومش هيلف ولا يوصّل.');
+      renderUsers();
+    });
+  }
+  function demoteAdmin(userId) {
+    if (!isMainAdmin(currentUser)) { alert('التنزيل للأدمن الرئيسي بس.'); return; }
+    dbGetAll('users').then(function (users) {
+      var u = null; users.forEach(function (x) { if (x.id === userId) u = x; });
+      if (!u) return;
+      if (u.role === 'main_admin') { alert('⛔ مستحيل تشيل الأدمن الرئيسي (ESLAM).'); return; }
+      if (u.role !== 'admin') { alert('ده مش أدمن أصلًا.'); return; }
+      var adminCount = users.filter(function (x) { return x.role === 'main_admin' || x.role === 'admin'; }).length;
+      if (adminCount <= 1) { alert('⛔ مستحيل — لازم يفضل أدمن واحد على الأقل.'); return; }
+      u.role = 'courier'; u.updated_at = new Date().toISOString();
+      return saveRecord('users', u);
+    }).then(function () {
+      alert('✅ رجع مستخدم عادي — بقى يشوف شغله وشغل اللي تحته بس.');
+      renderUsers();
     });
   }
   function renderUserAdd() {
@@ -1292,12 +1444,16 @@
     dbGetAll('trips').then(function (trips) {
       var today = todayISO();
       var mine = trips.filter(function (t) { return t.user_id === currentUser.id && (t.started_at || '').slice(0, 10) === today; });
+      var info = dayKmInfo(mine);
+      var sumEl = $('#trips-today-summary');
+      if (sumEl) sumEl.textContent = info.km > 0 ? 'مسافة النهاردة: ' + fmt(info.km) + ' كم (' + info.label + ')' : 'لسه مفيش مسافة متسجلة النهاردة.';
       $('#trips-list').innerHTML = mine.slice().reverse().map(function (t) {
         return '<li><div class="title">' + fmt(t.distance_km) + ' كم</div>' +
-          '<div class="meta">المصدر: ' + ({ gps: 'GPS (والموبايل مفتوح)', odometer: 'فرق العداد', manual: 'إدخال يدوي', planned: 'مسافة مخططة' })[t.distance_source] + ' • ' + niceTime(t.started_at) + (t.ended_at ? ' ← ' + niceTime(t.ended_at) : '') + ' • ' + (t.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</div></li>';
+          '<div class="meta">المصدر: ' + ({ gps: 'GPS (والموبايل مفتوح)', odometer: 'فرق العداد', manual: 'إدخال يدوي', planned: 'مسافة مخططة', areas: 'تقدير بالمناطق' })[t.distance_source] + (t.areas && t.areas.length ? ' (' + t.areas.map(esc).join('، ') + ')' : '') + ' • ' + niceTime(t.started_at) + (t.ended_at ? ' ← ' + niceTime(t.ended_at) : '') + ' • ' + (t.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</div></li>';
       }).join('');
       $('#trips-empty').style.display = mine.length ? 'none' : '';
     });
+    renderAreasSection();
     if (!activeTrip) {
       $('#trip-live-km').textContent = '0.0';
       $('#trip-live-time').textContent = '0:00';
@@ -1341,6 +1497,35 @@
     });
   }
 
+  /* ---------- تقدير المسافة بالمناطق (اختياري) ----------
+     كل مندوب بيسجّل مرة واحدة تقدير الكيلومترات لكل منطقة بيلف فيها
+     (مثلًا: مدينة نصر 30 كم)، وبعدها كل يوم يعلّم على المناطق اللي
+     لف فيها والتطبيق بيجمعها كمشوار بمصدر "areas". التقديرات محلية
+     على موبايلك بس لحد دلوقتي (مفيش جدول ليها في Supabase لسه). */
+  function getAreaEstimates(userId) {
+    return dbGet('settings', 'areas_' + userId).then(function (rec) { return (rec && rec.areas) || []; });
+  }
+  function saveAreaEstimates(userId, areas) {
+    return dbPut('settings', { id: 'areas_' + userId, user_id: userId, areas: areas, updated_at: new Date().toISOString() });
+  }
+  function renderAreasSection() {
+    if (!currentUser) return;
+    Promise.all([dbGetAll('parcels'), getAreaEstimates(currentUser.id)]).then(function (all) {
+      var parcels = all[0], areas = all[1];
+      var mine = parcels.filter(function (p) { return p.created_by === currentUser.id || p.assigned_to === currentUser.id || p.handed_to === currentUser.id; });
+      var districts = {};
+      mine.forEach(function (p) { if (p.district) districts[p.district] = true; });
+      var dl = $('#area-districts');
+      if (dl) dl.innerHTML = Object.keys(districts).map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
+      var list = $('#areas-list');
+      if (list) {
+        list.innerHTML = areas.length ? areas.map(function (a) {
+          return '<label style="display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" data-area-name="' + esc(a.name) + '" data-area-km="' + a.km + '" style="width:28px;height:28px;min-height:28px"><span><span class="title">' + esc(a.name) + '</span> — <span class="big">' + fmt(a.km) + '</span> كم</span></label>';
+        }).join('') : '<p class="muted">لسه مسجّلتش تقدير لأي منطقة — ضيف منطقة وتقديرها من تحت (مرة واحدة بس).</p>';
+      }
+    });
+  }
+
   /* ============================================================
      البنزين — تعليم كم/لتر
      ============================================================ */
@@ -1353,9 +1538,13 @@
     Promise.all([dbGetAll('fuel'), dbGetAll('trips')]).then(function (all) {
       var logs = all[0].filter(function (f) { return f.user_id === currentUser.id; }).sort(function (a, b) { return String(b.logged_at).localeCompare(String(a.logged_at)); });
       var learned = learnedKmL(logs);
-      $('#fuel-learned').innerHTML = learned ?
+      var actual = actualFuelPerKm(currentUser.id, all[0], all[1]);
+      $('#fuel-learned').innerHTML = (learned ?
         '<h3>استهلاكك الحقيقي (متعلَّم من التعبئات)</h3><div class="money">' + fmt(learned.kml) + ' <small>كم/لتر</small></div><p class="muted">من ' + learned.points + ' تعبئة بعدّاد، إجمالي ' + fmtInt(learned.km) + ' كم ÷ ' + fmt(learned.litres) + ' لتر. الرقم ده هو اللي بيتحسب بيه البنزين في التقرير.</p>' :
-        '<h3>استهلاكك الحقيقي</h3><p class="muted">لسه متعلمناش استهلاكك — سجّل تعبئتين على الأقل بقراءة العداد، والتطبيق هيحسب كم/لتر لوحده. لحد ما يحصل ده، بيستخدم الرقم اللي في إعدادات المركبة.</p>';
+        '<h3>استهلاكك الحقيقي</h3><p class="muted">لسه متعلمناش استهلاكك — سجّل تعبئتين على الأقل بقراءة العداد، والتطبيق هيحسب كم/لتر لوحده. لحد ما يحصل ده، بيستخدم الرقم اللي في إعدادات المركبة.</p>') +
+        (actual
+          ? '<p class="note ok">⛽ تكلفة البنزين الفعلية: <b>' + fmt(actual.perKm) + ' جنيه/كم</b> (' + esc(actual.note) + ') — التعبئة بتتقسم على أيامك لحد التعبئة الجاية، وده اللي بيتحسب بيه البنزين في التقرير.</p>'
+          : '<p class="muted">لسه مفيش دورتين تعبئة عشان نحسب تكلفة البنزين من فلوسك الفعلية — سجّل تعبئة تانية والتطبيق هيحسبها لوحده. لحد ما يحصل ده، التقرير بيستخدم تقدير السعر ÷ الاستهلاك.</p>');
       $('#fuel-list').innerHTML = logs.slice(0, 20).map(function (f) {
         return '<li><div class="title">' + fmt(f.litres) + ' لتر • ' + fmtInt(f.amount) + ' جنيه</div><div class="meta">' + niceDate((f.logged_at || '').slice(0, 10)) + ' ' + niceTime(f.logged_at) + (f.odometer_km != null ? ' • العداد: ' + fmtInt(f.odometer_km) + ' كم' : '') + ' • ' + esc(f.fuel_type || '') + '</div></li>';
       }).join('');
@@ -1477,6 +1666,7 @@
         if (fee > 0) gross += fee; else feeMissing++;
       });
       // تكاليف المركبة: بنحسبها لصاحب التقرير (أنا) — لو النطاق فريق، بنجمع لكل واحد بإعداداته
+      var kmInfo = dayKmInfo(myTrips);
       var costPromises = targetIds.map(function (uid) {
         return getVehicleSettings(uid).then(function (v) {
           var learned = learnedKmL(fuelLogs.filter(function (f) { return f.user_id === uid; }));
@@ -1486,12 +1676,14 @@
           var uExp = myExpenses.filter(function (e) { return e.user_id === uid; });
           var maint = maintenancePerKm(uExp, trips.filter(function (t) { return t.user_id === uid; }), 30);
           var uOther = 0; uExp.forEach(function (e) { if (OTHER_CATS.indexOf(e.category) !== -1) uOther += num(e.amount); });
-          return costBreakdown(v, uKm, maint.perKm, uOther, days);
+          var actual = actualFuelPerKm(uid, fuelLogs, trips);
+          return { bd: costBreakdown(v, uKm, maint.perKm, uOther, days, actual ? actual.perKm : null), actual: actual };
         });
       });
       Promise.all(costPromises).then(function (costs) {
-        var fuel = 0, maint = 0, depr = 0, other = 0;
-        costs.forEach(function (c) { fuel += c.fuel; maint += c.maint; depr += c.depr; other += c.other; });
+        var fuel = 0, maint = 0, depr = 0, other = 0, fuelNote = '';
+        costs.forEach(function (c) { fuel += c.bd.fuel; maint += c.bd.maint; depr += c.bd.depr; other += c.bd.other; if (c.actual && !fuelNote) fuelNote = c.actual.note + ' = ' + fmt(c.actual.perKm) + ' جنيه/كم'; });
+        var fuelMethod = fuelNote ? 'actual' : 'estimate';
         var net = gross - fuel - maint - depr - other;
         var codToRemit = codCollected - handovers;
         var visible = visibleParcels(currentUser, users, parcels);
@@ -1510,14 +1702,15 @@
           '<div style="text-align:center;margin:8px 0"><div class="muted">صافي مكسبك</div><div class="money ' + (net >= 0 ? 'pos' : 'neg') + '">' + fmtInt(net) + ' <small>جنيه</small></div></div>' +
           '<table class="report">' +
           '<tr><td>إجمالي الأجر (' + delivered.length + ' طرد متسلم)</td><td class="num">' + fmt(gross) + '</td></tr>' +
-          '<tr><td>بنزين (' + fmt(km) + ' كم)</td><td class="num">− ' + fmt(fuel) + '</td></tr>' +
+          '<tr><td>بنزين (' + fmt(km) + ' كم' + (kmInfo.label ? ' — ' + kmInfo.label : '') + ')</td><td class="num">' + (km === 0 ? '—' : '− ' + fmt(fuel)) + '</td></tr>' +
           '<tr><td>صيانة (لكل كم — طريقة الفترة)</td><td class="num">− ' + fmt(maint) + '</td></tr>' +
           '<tr><td>إهلاك (الاهلاك) — سطر لوحده</td><td class="num">− ' + fmt(depr) + '</td></tr>' +
           '<tr><td>مصاريف مشوار (كارتة / ركنة / تليفون / غيره)</td><td class="num">− ' + fmt(other) + '</td></tr>' +
           '<tr class="total"><td>الصافي</td><td class="num">' + fmt(net) + '</td></tr>' +
           '</table>' +
           (feeMissing ? '<p class="note">⚠️ فيه ' + feeMissing + ' طرد متسلم من غير أجر متسجل — حدد أجر الطرد في «مركبتي والتكاليف» أو في الطرد نفسه، عشان الصافي يبقى صح.</p>' : '') +
-          (km === 0 ? '<p class="note">⚠️ مفيش كيلومترات متسجلة في الفترة دي — البنزين والصيانة والإهلاك محسوبة على صفر كم. سجّل مشوار من «مشوار جديد».</p>' : '') +
+          (km === 0 ? '<p class="note">مفيش بيانات بنزين/مسافة اليوم — سجّل مشوار من «مشوار جديد» (GPS أو يدوي أو بالمناطق)، أو سجّل تعبئة من «بنزين»، والتقرير هيحسب البنزين لوحده. باقي التقرير شغال عادي.</p>' :
+            '<p class="muted">طريقة حساب البنزين: ' + (fuelMethod === 'actual' ? 'من تعبئاتك الفعلية — ' + esc(fuelNote) + '، وبتتقسم على الأيام لحد التعبئة الجاية.' : 'تقديري من سعر اللتر والاستهلاك — سجّل تعبئة تانية عشان نحسبها من فلوسك الفعلية.') + '</p>') +
           '<h3>التحصيل (COD)</h3>' +
           '<div class="kv"><span>اتحصّل من العملاء</span><b>' + fmt(codCollected) + ' جنيه</b></div>' +
           '<div class="kv"><span>اتسلّم للي فوقك (تسليم فلوس)</span><b>' + fmt(handovers) + ' جنيه</b></div>' +
@@ -1551,7 +1744,7 @@
   }
 
   /* ---------- حساب تكاليف مشترك للتقارير (بنزين + صيانة + إهلاك) ---------- */
-  function computeCostsFor(targetIds, trips, expenses, fuelLogs, days) {
+  function computeCostsFor(targetIds, trips, expenses, fuelLogs, days, allTrips) {
     var promises = targetIds.map(function (uid) {
       return getVehicleSettings(uid).then(function (v) {
         var learned = learnedKmL(fuelLogs.filter(function (f) { return f.user_id === uid; }));
@@ -1559,14 +1752,18 @@
         var uTrips = trips.filter(function (t) { return t.user_id === uid; });
         var uKm = 0; uTrips.forEach(function (t) { uKm += num(t.distance_km); });
         var uExp = expenses.filter(function (e) { return e.user_id === uid; });
-        var maint = maintenancePerKm(uExp, trips.filter(function (t) { return t.user_id === uid; }), 30);
+        var maint = maintenancePerKm(uExp, (allTrips || trips).filter(function (t) { return t.user_id === uid; }), 30);
         var uOther = 0; uExp.forEach(function (e) { if (OTHER_CATS.indexOf(e.category) !== -1) uOther += num(e.amount); });
-        return costBreakdown(v, uKm, maint.perKm, uOther, days);
+        var actual = actualFuelPerKm(uid, fuelLogs, allTrips || trips);
+        return { bd: costBreakdown(v, uKm, maint.perKm, uOther, days, actual ? actual.perKm : null), actual: actual };
       });
     });
     return Promise.all(promises).then(function (costs) {
-      var out = { fuel: 0, maint: 0, depr: 0, other: 0, km: 0 };
-      costs.forEach(function (c) { out.fuel += c.fuel; out.maint += c.maint; out.depr += c.depr; out.other += c.other; out.km += c.km; });
+      var out = { fuel: 0, maint: 0, depr: 0, other: 0, km: 0, fuelMethod: 'estimate', fuelNote: '' };
+      costs.forEach(function (c) {
+        out.fuel += c.bd.fuel; out.maint += c.bd.maint; out.depr += c.bd.depr; out.other += c.bd.other; out.km += c.bd.km;
+        if (c.actual) { out.fuelMethod = 'actual'; if (!out.fuelNote) out.fuelNote = c.actual.note + ' = ' + fmt(c.actual.perKm) + ' جنيه/كم'; }
+      });
       return out;
     });
   }
@@ -1603,7 +1800,7 @@
       var gross = 0; delivered.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); gross += p ? num(p.fee) : 0; });
       var myTrips = trips.filter(function (t) { return targetIds.indexOf(t.user_id) !== -1 && inRange(t.started_at); });
       var myExpenses = expenses.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && e.expense_date >= fromISO && e.expense_date <= toISO; });
-      computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, 30).then(function (costs) {
+      computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, 30, trips).then(function (costs) {
         var net = gross - costs.fuel - costs.maint - costs.depr - costs.other;
         var handovers = 0; myExpenses.forEach(function (e) { if (e.category === 'handover') handovers += num(e.amount); });
         var perCourier = perCourierMoney(users.filter(function (u) { return targetIds.indexOf(u.id) !== -1; }), events, parcels, expenses, fromISO, toISO);
@@ -1618,12 +1815,14 @@
           '<div style="text-align:center;margin:8px 0"><div class="muted">صافي مكسب الشهر</div><div class="money ' + (net >= 0 ? 'pos' : 'neg') + '">' + fmtInt(net) + ' <small>جنيه</small></div></div>' +
           '<table class="report">' +
           '<tr><td>إجمالي الأجر (' + delivered.length + ' طرد)</td><td class="num">' + fmt(gross) + '</td></tr>' +
-          '<tr><td>بنزين (' + fmt(costs.km) + ' كم)</td><td class="num">− ' + fmt(costs.fuel) + '</td></tr>' +
+          '<tr><td>بنزين (' + fmt(costs.km) + ' كم)</td><td class="num">' + (costs.km === 0 ? '—' : '− ' + fmt(costs.fuel)) + '</td></tr>' +
           '<tr><td>صيانة</td><td class="num">− ' + fmt(costs.maint) + '</td></tr>' +
           '<tr><td>إهلاك</td><td class="num">− ' + fmt(costs.depr) + '</td></tr>' +
           '<tr><td>مصاريف مشوار</td><td class="num">− ' + fmt(costs.other) + '</td></tr>' +
           '<tr class="total"><td>الصافي</td><td class="num">' + fmt(net) + '</td></tr>' +
           '</table>' +
+          (costs.km === 0 ? '<p class="note">مفيش بيانات بنزين/مسافة في الشهر ده — سجّل مشاويرك (GPS أو يدوي أو بالمناطق) والتقرير هيحسب البنزين لوحده.</p>' :
+            '<p class="muted">طريقة حساب البنزين: ' + (costs.fuelMethod === 'actual' ? 'من تعبئاتك الفعلية — ' + esc(costs.fuelNote) + '.' : 'تقديري من سعر اللتر والاستهلاك.') + '</p>') +
           '<div class="kv"><span>اتحصّل من العملاء</span><b>' + fmt(codCollected) + ' جنيه</b></div>' +
           '<div class="kv"><span>اتسلّم للي فوقك</span><b>' + fmt(handovers) + ' جنيه</b></div>' +
           '<div class="kv"><span><b>المفروض يورّد</b></span><b>' + fmt(codCollected - handovers) + ' جنيه</b></div>' +
@@ -1705,7 +1904,7 @@
         var myExpenses = expenses.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && e.expense_date >= fromISO && e.expense_date <= toISO; });
         var handovers = 0; myExpenses.forEach(function (e) { if (e.category === 'handover') handovers += num(e.amount); });
         var days = Math.max(1, Math.round((new Date(toISO) - new Date(fromISO)) / 86400000) + 1);
-        return computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, days).then(function (costs) {
+        return computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, days, trips).then(function (costs) {
           var net = gross - costs.fuel - costs.maint - costs.depr - costs.other;
           return { label: label, received: received.length, toCollect: toCollect, collected: collected, toRemit: collected - handovers, delivered: delivered.length, feePer: feePer, gross: gross, costs: costs, net: net };
         });
@@ -1725,7 +1924,9 @@
             '<div class="kv"><span>إجمالي المفروض يستلمه من العملاء</span><b>' + fmt(m.toCollect) + ' جنيه</b></div>' +
             '<div class="kv"><span>أجرك على الأوردر الواحد (متوسط)</span><b>' + fmt(m.feePer) + ' جنيه</b></div>' +
             '<div class="kv"><span>إجمالي أجرك (' + m.delivered + ' أوردر)</span><b>' + fmt(m.gross) + ' جنيه</b></div>' +
-            '<div class="kv"><span>بنزين (' + fmt(m.costs.km) + ' كم)</span><b>− ' + fmt(m.costs.fuel) + ' جنيه</b></div>' +
+            '<div class="kv"><span>بنزين (' + fmt(m.costs.km) + ' كم)</span><b>' + (m.costs.km === 0 ? 'مفيش بيانات' : '− ' + fmt(m.costs.fuel) + ' جنيه') + '</b></div>' +
+            (m.costs.km === 0 ? '<p class="note">مفيش بيانات بنزين/مسافة في الفترة دي.</p>' :
+              '<p class="muted">البنزين: ' + (m.costs.fuelMethod === 'actual' ? 'من تعبئاتك الفعلية — ' + esc(m.costs.fuelNote) + '.' : 'تقديري من سعر اللتر والاستهلاك.') + '</p>') +
             '<div class="kv"><span>صيانة</span><b>− ' + fmt(m.costs.maint) + ' جنيه</b></div>' +
             '<div class="kv"><span>إهلاك</span><b>− ' + fmt(m.costs.depr) + ' جنيه</b></div>' +
             '<div class="kv"><span>مصاريف مشوار</span><b>− ' + fmt(m.costs.other) + ' جنيه</b></div>' +
@@ -1767,7 +1968,7 @@
   /* ---------- تعديل الواجهة (الأدمن الرئيسي بس) ---------- */
   function renderEditUi() {
     if (!currentUser) return;
-    if (currentUser.role !== 'main_admin') {
+    if (!isMainAdmin(currentUser)) {
       $('#edit-ui-form').innerHTML = '<p class="note bad">الصفحة دي للأدمن الرئيسي بس.</p>';
       return;
     }
@@ -1812,10 +2013,10 @@
 
   function renderSettings() {
     if (!currentUser) return;
-    var editCard = $('#edit-ui-card'); if (editCard) editCard.hidden = currentUser.role !== 'main_admin';
+    var editCard = $('#edit-ui-card'); if (editCard) editCard.hidden = !isMainAdmin(currentUser);
     dbGetAll('users').then(function (users) {
       var countLine = '';
-      if (currentUser.role === 'main_admin') {
+      if (isAdmin(currentUser)) {
         countLine = '<div class="kv"><span>عدد المستخدمين الكلي (الكل ظاهر لك)</span><b>' + users.length + ' مستخدم</b></div>';
       } else {
         countLine = '<div class="kv"><span>المستخدمين اللي تحتك</span><b>' + visibleUserIds(currentUser, users).length + ' مستخدم</b></div>';
@@ -1823,8 +2024,8 @@
       $('#account-info').innerHTML =
         '<div class="kv"><span>الاسم</span><span>' + esc(currentUser.display_name) + '</span></div>' +
         '<div class="kv"><span>اسم المستخدم</span><b>' + esc(currentUser.username) + '</b></div>' +
-        '<div class="kv"><span>انت مين هنا</span><span>' + (currentUser.role === 'main_admin' ? 'الأدمن — بتتابع الكل' : 'مستخدم — بتشوف شغلك وشغل اللي تحتك') + '</span></div>' +
-        (currentUser.role === 'main_admin' ? '' : '<div class="kv"><span>المركبة</span><span>' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</span></div>') +
+        '<div class="kv"><span>انت مين هنا</span><span>' + (isMainAdmin(currentUser) ? 'الأدمن الرئيسي — بتتابع الكل' : (currentUser.role === 'admin' ? 'أدمن — بتتابع الكل' : 'مستخدم — بتشوف شغلك وشغل اللي تحتك')) + '</span></div>' +
+        (isAdmin(currentUser) ? '' : '<div class="kv"><span>المركبة</span><span>' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</span></div>') +
         countLine;
     });
     dbGetAll('outbox').then(function (items) {
@@ -1932,7 +2133,7 @@
       var name = $('#r-name').value.trim(), username = $('#r-username').value.trim(), pw = $('#r-password').value;
       if (!name || !username || pw.length < 4) { msg.textContent = 'املا الاسم واسم المستخدم، وكلمة السر 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
       dbGetAll('users').then(function (users) {
-        var dup = users.some(function (u) { return u.username.toLowerCase() === username.toLowerCase(); });
+        var dup = users.some(function (u) { return normalizeUsername(u.username) === normalizeUsername(username); });
         if (dup) {
           var alt = suggestUsername(username, users);
           msg.textContent = 'اسم المستخدم ده متاخد — جرّب واحد تاني.'; msg.className = 'form-msg err';
@@ -2052,7 +2253,7 @@
       var name = $('#u-name').value.trim(), username = $('#u-username').value.trim(), pw = $('#u-password').value;
       if (!name || !username || pw.length < 4) { msg.textContent = 'املا الاسم واسم المستخدم، وكلمة السر 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
       dbGetAll('users').then(function (users) {
-        var dup = users.some(function (u) { return u.username.toLowerCase() === username.toLowerCase(); });
+        var dup = users.some(function (u) { return normalizeUsername(u.username) === normalizeUsername(username); });
         if (dup) {
           var alt = suggestUsername(username, users);
           msg.textContent = 'اسم المستخدم ده موجود أصلًا — اختار واحد تاني.'; msg.className = 'form-msg err';
@@ -2109,6 +2310,40 @@
       saveRecord('trips', trip).then(function () {
         msg.textContent = '✅ المشوار اتحفظ: ' + fmt(trip.distance_km) + ' كم (مصدر: ' + (source === 'odometer' ? 'فرق العداد' : 'يدوي') + ').'; msg.className = 'form-msg ok';
         e.target.reset(); renderTrip();
+      });
+    });
+
+    // تقدير المسافة بالمناطق: إضافة تقدير منطقة + حفظ مسافة النهاردة
+    $('#area-add-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#area-add-msg');
+      var name = $('#area-name').value.trim(), km = num($('#area-km').value, null);
+      if (!name || km == null || km <= 0) { msg.textContent = 'اكتب اسم المنطقة وتقدير المسافة بالكيلومتر.'; msg.className = 'form-msg err'; return; }
+      getAreaEstimates(currentUser.id).then(function (areas) {
+        var found = false;
+        areas.forEach(function (a) { if (a.name === name) { a.km = km; found = true; } });
+        if (!found) areas.push({ name: name, km: km });
+        return saveAreaEstimates(currentUser.id, areas);
+      }).then(function () {
+        msg.textContent = '✅ تقدير المنطقة اتحفظ.'; msg.className = 'form-msg ok';
+        e.target.reset(); renderTrip();
+      });
+    });
+    $('#areas-save-btn').addEventListener('click', function () {
+      var msg = $('#areas-msg');
+      var boxes = $$('#areas-list input[type=checkbox]:checked');
+      var total = 0, names = [];
+      boxes.forEach(function (b) { total += num(b.dataset.areaKm); names.push(b.dataset.areaName); });
+      if (!boxes.length || total <= 0) { msg.textContent = 'علّم على منطقة واحدة على الأقل من اللي مسجّلها فوق.'; msg.className = 'form-msg err'; return; }
+      var trip = {
+        id: uid(), user_id: currentUser.id, vehicle_type: currentUser.vehicle_type || 'motorcycle',
+        started_at: new Date().toISOString(), ended_at: new Date().toISOString(),
+        distance_km: Math.round(total * 100) / 100, distance_source: 'areas', areas: names,
+        odometer_start: null, odometer_end: null, created_at: new Date().toISOString()
+      };
+      saveRecord('trips', trip).then(function () {
+        msg.textContent = '✅ مسافة النهاردة اتحفظت: ' + fmt(trip.distance_km) + ' كم من المناطق (' + names.join('، ') + ').'; msg.className = 'form-msg ok';
+        renderTrip();
       });
     });
 

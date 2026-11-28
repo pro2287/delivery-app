@@ -23,11 +23,16 @@
 -- ============================================================
 
 -- ---------- المستخدمون (أدمن واحد + مستخدمين) ----------
--- النموذج النهائي (28 نوفمبر 2026): إسلام هو الأدمن الوحيد
--- (role = 'main_admin')، والباقي كلهم مستخدمين عاديين
--- (role = 'courier') — مفيش "أدمن فرعي" ولا اختيار دور عند
--- التسجيل. كل مستخدم يقدر يضيف مستخدم تحته (parent_id = اللي
--- ضافه)، وبيشوف شغله وشغل اللي تحته بس. الأدمن بيشوف الكل.
+-- النموذج النهائي (28 نوفمبر 2026): إسلام (ESLAM) هو الأدمن
+-- الرئيسي الوحيد (role = 'main_admin')، والباقي كلهم مستخدمين
+-- عاديين (role = 'courier') — مفيش "أدمن فرعي" ولا اختيار دور
+-- عند التسجيل. الأدمن الرئيسي يقدر يرقّي أي مستخدم لأدمن مشارك
+-- (role = 'admin') من شاشة المستخدمين — الأدمن المشارك بيشوف كل
+-- حاجة زي الأدمن الرئيسي بس مشرف بس (مفيش توصيل)، والترقية/
+-- التنزيل للأدمن الرئيسي بس، ومستحيل تنزيل الأدمن الرئيسي.
+-- كل مستخدم يقدر يضيف مستخدم تحته (parent_id = اللي ضافه)،
+-- وبيشوف شغله وشغل اللي تحته بس. الأدمن (الرئيسي والمشارك)
+-- بيشوف الكل.
 -- role = 'sub_admin' موجود في القيد بس للتوافق مع بيانات قديمة،
 -- ومفيش كود جديد بينشئه.
 -- parent_id: مين اللي ضافه / اللي فوقه في الشجرة.
@@ -38,20 +43,32 @@
 --   اللي بيتضاف من جوه التطبيق بيتعمل مفعّل على طول.
 -- اللي بيظهر جوه التطبيق هو display_name بس (الاسم) — مش
 -- username. وusername لازم يبقى مميز (لو متاخد، جرّب رقم جنبه
--- زي islam2 أو islam10).
+-- زي islam2 أو islam10) — والتميّز بيتقاس على الشكل المطبّع
+-- في app.js (دالة normalizeUsername): كابيتال/سمول واحد،
+-- وأشكال الألف والتاء المربوطة والألف المقصورة والتشكيل
+-- متطبيعة، فـ "إسلام" و"اسلام" و"ISLAM" مينفعوش يبقوا 3
+-- حسابات مختلفة.
 create table if not exists users (
   id uuid primary key default gen_random_uuid(),
   username text unique not null,
   display_name text not null,
   password_hash text,                 -- مؤقت (تجريبي) — يُحذف مع Supabase Auth
   role text not null default 'courier'
-    check (role in ('main_admin', 'sub_admin', 'courier')),
+    check (role in ('main_admin', 'admin', 'sub_admin', 'courier')),
   parent_id uuid references users(id) on delete set null,
   phone text,
   vehicle_type text default 'motorcycle' check (vehicle_type in ('motorcycle', 'car')),
   active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+-- ترحيل لقاعدة قديمة (نفّذه مرة واحدة لو الجدول موجود أصلًا):
+-- السماح بدور 'admin' (أدمن مشارك) في قيد الـ role.
+do $$ begin
+  alter table users drop constraint users_role_check;
+exception when undefined_object then null; end $$;
+alter table users add constraint users_role_check
+  check (role in ('main_admin', 'admin', 'sub_admin', 'courier'));
 
 -- ---------- الطرود ----------
 -- status: 'pending' (مستلم من الشركة ولسه متوزعش) /
@@ -163,6 +180,11 @@ create table if not exists fuel_logs (
 
 -- ---------- المشاوير (الرحلات) ----------
 -- distance_source: 'gps' (تتبع GPS والموبايل مفتوح) /
+--   'odometer' (فرق العداد) / 'manual' (يدوي) / 'planned' /
+--   'areas' (تقدير بالمناطق — بيتسجل كمشوار بمجموع تقديرات المناطق).
+--   تقديرات المناطق نفسها (اسم المنطقة ← كم) محلية على موبايل كل
+--   مندوب بس لحد دلوقتي (settings id = 'areas_' + user_id) — مفيش
+--   جدول ليها في Supabase لسه، ولو اتعمل يبقى جدول area_estimates.
 --                  'odometer' (فرق قراءة العداد) /
 --                  'manual' (إدخال يدوي) / 'planned' (مسافة مخططة)
 -- ملحوظة: الـ PWA مبيقدرش يتتبع GPS في الخلفية بشكل موثوق لما
