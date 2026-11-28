@@ -1,0 +1,2130 @@
+/* ============================================================
+   دليفري المندوب — منطق التطبيق (Vanilla JS — من غير أي مكتبات)
+   ============================================================
+   - بيشتغل أوفلاين بالكامل: كل البيانات بتتحفظ على الموبايل
+     الأول (IndexedDB، ولو فشل يبقى localStorage)، وبعدين
+     بتتزامن مع Supabase لما النت يرجع والإعدادات تبقى موجودة.
+   - ده مش تطبيق شركة ولا تطبيق عميل: مفيش عميل بيكتب حاجة هنا.
+     المندوب هو اللي بيسجل الطرود وبيعلّم عليها بنفسه، لنفسه
+     وللمشرف/الأدمن بتاعه.
+   - شجرة الأدمن: main_admin يشوف الكل، sub_admin يشوف اللي
+     تحته بس، courier يشوف طروده بس.
+   - كلمات السر بتتخزن كهاش SHA-256 — ده حل تجريبي (demo-grade)
+     بس، والمصادقة الحقيقية بتيجي من Supabase Auth لما يتوصل.
+   - GPS: التتبع شغال والمشوار مفتوح بس (foreground). الـ PWA
+     مبيقدرش يتتبع GPS في الخلفية بشكل موثوق لما المتصفح يتقفل
+     أو الموبايل ينام — عشان كده فيه بديل بعدّاد العربية وإدخال
+     يدوي، ومصدر المسافة بيظهر في التقرير.
+   - حساب التكلفة: صافي المكسب = إجمالي الأجر − بنزين − صيانة
+     − إهلاك − مصاريف مشوار. البنزين بيتحسب من الكيلومترات
+     (مش من مجموع التعبئات) عشان ميتخصمش مرتين. الصيانة بتتحسب
+     لكل كم بطريقة الفترة (إجمالي الصيانة ÷ الكيلومترات في نفس
+     الفترة) وبتتخصم كده، مش كمصروف يومي مباشر.
+   - الأسعار (بنزين نوفمبر 2026: 92 = 22.25، 95 = 24.00،
+     80 = 20.75، ديزل = 20.50 جنيه/لتر) لقطات تاريخية قابلة
+     للتعديل — مش أسعار ثابتة. أجر الطرد بيتحدد من المشغّل،
+     ومفيش سعر مخترع هنا.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  /* ---------- أدوات مساعدة ---------- */
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>\"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function fmt(n) {
+    if (n == null || isNaN(n)) return '—';
+    return Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
+  }
+  function fmtInt(n) {
+    if (n == null || isNaN(n)) return '0';
+    return Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 0 });
+  }
+
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function dateStr(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function addDaysISO(iso, days) {
+    var d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + days); return dateStr(d);
+  }
+  function niceDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso + 'T00:00:00');
+    return isNaN(d.getTime()) ? iso : d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+  function niceTime(ts) {
+    var d = new Date(ts);
+    return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function uid() {
+    return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+  }
+  function num(v, def) {
+    var n = parseFloat(v);
+    return isNaN(n) ? (def || 0) : n;
+  }
+
+  // هاش كلمة السر (تجريبي): SHA-256 لو متاح، وإلا هاش بسيط.
+  function hashPassword(pw) {
+    if (window.crypto && crypto.subtle && crypto.subtle.digest) {
+      return crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(pw))).then(function (buf) {
+        return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      });
+    }
+    var h = 5381; var s = String(pw);
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return Promise.resolve('fallback-' + h.toString(16));
+  }
+
+  function normalizePhone(p) {
+    if (!p) return '';
+    var s = String(p).replace(/[\s\-()]/g, '');
+    s = s.replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
+    if (s.indexOf('0020') === 0) s = '+20' + s.slice(4);
+    return s;
+  }
+  function telLink(p) { var n = normalizePhone(p); return n ? 'tel:' + n : ''; }
+  function waLink(p) {
+    var n = normalizePhone(p).replace(/^\+/, '').replace(/^0/, '20');
+    return n ? 'https://wa.me/' + n : '';
+  }
+  function mapsQuery(p) {
+    var q = [p.address, p.landmark, p.district, p.governorate].filter(Boolean).join('، ');
+    return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || p.recipient_name);
+  }
+  function haversineKm(a, b) {
+    var R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+    var s = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.sqrt(s));
+  }
+
+  /* ============================================================
+     طبقة البيانات المحلية — IndexedDB مع بديل localStorage
+     (نفس نمط محصولي، مخازن مختلفة)
+     ============================================================ */
+  var DB_NAME = 'delivery-courier';
+  var DB_VERSION = 2;
+  var STORES = ['users', 'parcels', 'assignments', 'events', 'expenses', 'fuel', 'trips', 'settings', 'outbox'];
+  var LS_PREFIX = 'dc_ls_';
+  var SESSION_KEY = 'dc_session_user_id';
+
+  var idb = null, idbFailed = false;
+
+  function idbOpen() {
+    return new Promise(function (resolve) {
+      if (idb) return resolve(idb);
+      if (idbFailed || !('indexedDB' in window)) return resolve(null);
+      var req;
+      try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch (e) { idbFailed = true; return resolve(null); }
+      req.onupgradeneeded = function (e) {
+        var db = e.target.result;
+        STORES.forEach(function (s) { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); });
+      };
+      req.onsuccess = function (e) { idb = e.target.result; resolve(idb); };
+      req.onerror = function () { idbFailed = true; resolve(null); };
+      req.onblocked = function () { idbFailed = true; resolve(null); };
+    });
+  }
+  function lsRead(store) {
+    try { return JSON.parse(localStorage.getItem(LS_PREFIX + store) || '[]'); } catch (e) { return []; }
+  }
+  function lsWrite(store, rows) {
+    try { localStorage.setItem(LS_PREFIX + store, JSON.stringify(rows)); } catch (e) { /* مساحة ممتلئة */ }
+  }
+  function dbPut(store, record) {
+    return idbOpen().then(function (db) {
+      if (db) {
+        return new Promise(function (resolve) {
+          var tx = db.transaction(store, 'readwrite');
+          tx.objectStore(store).put(record);
+          tx.oncomplete = function () { resolve(record); };
+          tx.onerror = function () {
+            var rows = lsRead(store).filter(function (r) { return r.id !== record.id; });
+            rows.push(record); lsWrite(store, rows); resolve(record);
+          };
+        });
+      }
+      var rows = lsRead(store).filter(function (r) { return r.id !== record.id; });
+      rows.push(record); lsWrite(store, rows);
+      return record;
+    });
+  }
+  function dbGetAll(store) {
+    return idbOpen().then(function (db) {
+      if (db) {
+        return new Promise(function (resolve) {
+          var req = db.transaction(store, 'readonly').objectStore(store).getAll();
+          req.onsuccess = function () { resolve(req.result || []); };
+          req.onerror = function () { resolve(lsRead(store)); };
+        });
+      }
+      return lsRead(store);
+    });
+  }
+  function dbGet(store, id) {
+    return dbGetAll(store).then(function (rows) {
+      for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i];
+      return null;
+    });
+  }
+  function dbDelete(store, id) {
+    return idbOpen().then(function (db) {
+      if (db) {
+        return new Promise(function (resolve) {
+          var tx = db.transaction(store, 'readwrite');
+          tx.objectStore(store).delete(id);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+        });
+      }
+      lsWrite(store, lsRead(store).filter(function (r) { return String(r.id) !== String(id); }));
+      return true;
+    });
+  }
+  function dbClearAll() {
+    return Promise.all(STORES.map(function (s) {
+      return idbOpen().then(function (db) {
+        if (db) return new Promise(function (res) { var tx = db.transaction(s, 'readwrite'); tx.objectStore(s).clear(); tx.oncomplete = function () { res(true); }; tx.onerror = function () { res(false); }; });
+        lsWrite(s, []); return true;
+      });
+    }));
+  }
+
+  /* ---------- قائمة انتظار المزامنة (outbox) ---------- */
+  function enqueueOutbox(table, record) {
+    var item = { id: uid(), table: table, record: record, created_at: new Date().toISOString() };
+    return dbPut('outbox', item).then(updateSyncBadge);
+  }
+  function saveRecord(store, record) {
+    record.updated_at = new Date().toISOString();
+    return dbPut(store, record).then(function (r) { enqueueOutbox(store, r); return r; });
+  }
+
+  /* ---------- الجلسة والمستخدم الحالي ---------- */
+  var currentUser = null;
+  function getSessionId() { try { return localStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; } }
+  function setSessionId(id) { try { if (id) localStorage.setItem(SESSION_KEY, id); else localStorage.removeItem(SESSION_KEY); } catch (e) {} }
+
+  var ROLE_LABEL = { main_admin: '👑 أدمن رئيسي', sub_admin: '👤 أدمن فرعي', courier: '🚴 مندوب' };
+  var STATUS_LABEL = {
+    pending: 'مستلم', assigned: 'متوزع', delivered: 'اتسلم ✓', failed: 'فشل ✗',
+    rejected: 'مرفوضة ✗',
+    rescheduled: 'اتأجل', returned: 'رجع', handed: 'اتسلم لمندوب'
+  };
+
+  /* ---------- نصوص الواجهة القابلة للتعديل (الأدمن الرئيسي بس) ----------
+     كل الكتابات اللي في الواجهة بتتقرا من الكائن ده. الأدمن الرئيسي
+     بيعدّلها من شاشة "تعديل الواجهة"، وبتتحفظ محليًا في مخزن settings
+     (id = 'ui_text') وبتتزامن لاحقًا عبر جدول app_settings في Supabase.
+     أسباب الرفض = 5 بالظبط + "غير ذلك" — ممنوع تزويد القايمة من الكود. */
+  var DEFAULT_UI_TEXT = {
+    app_name: 'دليفري المندوب',
+    tagline: 'استلم • سلّم • علّم • احسب فلوسك',
+    shipments_label: 'شحنات اليوم',
+    shipments_title: '📦 شحنات اليوم',
+    pending_label: 'الحاجات المعلّقة',
+    pending_title: '⏳ الحاجات المعلّقة',
+    reports_label: 'حساب اليوم والتقارير',
+    reports_title: '💰 حساب اليوم والتقارير',
+    costs_label: 'تكاليفي',
+    money_title: '💵 تقرير الفلوس',
+    rejected_title: '❌ تقرير المرفوضات',
+    daily_title: '📅 تقرير يومي',
+    monthly_title: '🗓️ تقرير شهري',
+    rejection_reasons: [
+      { key: 'refused_customer', label: 'العميل رفض الاستلام', icon: '🙅' },
+      { key: 'damaged', label: 'المنتج مكسور أو تالف', icon: '📦' },
+      { key: 'not_available', label: 'العميل مش موجود', icon: '🚪' },
+      { key: 'late', label: 'تأخر الموعد', icon: '⏰' },
+      { key: 'wrong_address', label: 'العنوان غلط أو ناقص', icon: '📍' }
+    ],
+    rejection_other_label: 'غير ذلك'
+  };
+  var uiText = JSON.parse(JSON.stringify(DEFAULT_UI_TEXT));
+  var selectedRejectReason = '', selectedRejectCustom = '';
+
+  function loadUiText() {
+    return dbGet('settings', 'ui_text').then(function (rec) {
+      if (rec && rec.value) {
+        try {
+          var parsed = JSON.parse(rec.value);
+          uiText = Object.assign(JSON.parse(JSON.stringify(DEFAULT_UI_TEXT)), parsed);
+          if (!Array.isArray(uiText.rejection_reasons) || uiText.rejection_reasons.length !== 5) {
+            uiText.rejection_reasons = DEFAULT_UI_TEXT.rejection_reasons;
+          }
+        } catch (e) { /* قيمة تالفة — ارجع للافتراضي */ }
+      }
+      applyUiText();
+      return uiText;
+    });
+  }
+  function saveUiText() {
+    var rec = { id: 'ui_text', key: 'ui_text', value: JSON.stringify(uiText), updated_at: new Date().toISOString() };
+    return dbPut('settings', rec).then(function (r) {
+      enqueueOutbox('app_settings', rec);
+      applyUiText();
+      return r;
+    });
+  }
+  function applyUiText() {
+    document.title = uiText.app_name;
+    var nameEl = $('#app-name'); if (nameEl) nameEl.textContent = uiText.app_name;
+    var tagEl = $('#app-tagline'); if (tagEl) tagEl.textContent = uiText.tagline;
+    $$('[data-ui-key]').forEach(function (el) {
+      var k = el.dataset.uiKey;
+      if (uiText[k]) el.textContent = uiText[k];
+    });
+  }
+  function rejectionLabel(key, custom) {
+    if (!key) return '';
+    if (key === 'other') return (uiText.rejection_other_label || 'غير ذلك') + (custom ? ' — ' + custom : '');
+    var found = null;
+    (uiText.rejection_reasons || []).forEach(function (r) { if (r.key === key) found = r; });
+    if (found) return found.label;
+    return FAILURE_LABEL[key] || key; // توافق مع أحداث قديمة
+  }
+  function parcelDay(p) {
+    return p.delivery_date || (p.created_at || '').slice(0, 10);
+  }
+  var FAILURE_LABEL = {
+    not_available: 'محدش موجود', unreachable: 'العميل مش بيرد', wrong_address: 'العنوان ناقص / غلط',
+    refused: 'العميل رفض', cod_not_ready: 'فلوس التحصيل مش جاهزة', closed: 'المكان مقفول',
+    out_of_area: 'برّه النطاق', damaged: 'الطرد تالف', reschedule_request: 'طلب ميعاد تاني'
+  };
+  var CAT_LABEL = {
+    oil: '🛢️ زيت', tyre: '🛞 كاوتش', repair: '🔧 تصليح', service: '🧰 صيانة',
+    toll: '🛣️ كارتة', parking: '🅿️ ركنة', phone: '📱 تليفون', handover: '💸 تسليم فلوس', other: '🍔 مصروف تاني'
+  };
+  var MAINT_CATS = ['oil', 'tyre', 'repair', 'service'];
+  var OTHER_CATS = ['toll', 'parking', 'phone', 'other'];
+
+  /* ---------- شجرة الأدمن: مين يشوف مين ---------- */
+  function descendantsOf(users, rootId) {
+    var out = [rootId], queue = [rootId];
+    while (queue.length) {
+      var cur = queue.shift();
+      users.forEach(function (u) { if (u.parent_id === cur && out.indexOf(u.id) === -1) { out.push(u.id); queue.push(u.id); } });
+    }
+    return out;
+  }
+  function visibleUserIds(me, users) {
+    if (!me) return [];
+    if (me.role === 'main_admin') return users.map(function (u) { return u.id; });
+    if (me.role === 'sub_admin') return descendantsOf(users, me.id);
+    return [me.id];
+  }
+  function visibleParcels(me, users, parcels) {
+    if (!me) return [];
+    if (me.role === 'main_admin') return parcels;
+    var ids = visibleUserIds(me, users);
+    return parcels.filter(function (p) {
+      return ids.indexOf(p.assigned_to) !== -1 || ids.indexOf(p.created_by) !== -1 || ids.indexOf(p.handed_to) !== -1;
+    });
+  }
+  function canCreateRole(me, role) {
+    if (!me) return false;
+    if (me.role === 'main_admin') return true;
+    if (me.role === 'sub_admin') return role === 'courier';
+    return false;
+  }
+  function canAssign(me) { return !!me && (me.role === 'main_admin' || me.role === 'sub_admin'); }
+
+  /* ---------- إعدادات المركبة والتكاليف ---------- */
+  var FUEL_PRICES = { '92': 22.25, '95': 24.00, '80': 20.75, 'diesel': 20.50 };
+  var DEFAULT_KML = { motorcycle: 30, car: 15 };
+
+  function defaultVehicle(user) {
+    var vt = (user && user.vehicle_type) || 'motorcycle';
+    return {
+      id: 'vehicle_' + (user ? user.id : 'default'),
+      user_id: user ? user.id : null,
+      vehicle_type: vt,
+      fuel_type: '92',
+      fuel_price_per_litre: FUEL_PRICES['92'],
+      km_per_litre: DEFAULT_KML[vt] || 30,
+      purchase_price: null, resale_value: null, lifetime_km: null,
+      monthly_depreciation: null, fee_per_parcel: 0
+    };
+  }
+  function getVehicleSettings(userId) {
+    return dbGet('settings', 'vehicle_' + userId).then(function (rec) {
+      if (rec) return rec;
+      return dbGetAll('users').then(function (users) {
+        var u = null;
+        users.forEach(function (x) { if (x.id === userId) u = x; });
+        return defaultVehicle(u);
+      });
+    });
+  }
+  function saveVehicleSettings(rec) { return dbPut('settings', rec).then(function (r) { enqueueOutbox('vehicle_settings', r); return r; }); }
+
+  /* ---------- تعلّم كم/لتر من التعبئات ---------- */
+  function learnedKmL(fuelLogs) {
+    var logs = fuelLogs.filter(function (f) { return f.odometer_km != null && f.litres > 0; })
+      .sort(function (a, b) { return a.odometer_km - b.odometer_km; });
+    if (logs.length < 2) return null;
+    var totalKm = 0, totalL = 0;
+    for (var i = 1; i < logs.length; i++) {
+      var dKm = logs[i].odometer_km - logs[i - 1].odometer_km;
+      if (dKm > 0 && dKm < 2000) { totalKm += dKm; totalL += logs[i].litres; }
+    }
+    if (totalL <= 0 || totalKm <= 0) return null;
+    return { kml: totalKm / totalL, km: totalKm, litres: totalL, points: logs.length };
+  }
+
+  /* ---------- حساب التكلفة ---------- */
+  // بيرجع تفصيلة التكلفة لمسافة معينة، مع مصدر كل رقم.
+  function costBreakdown(vehicle, km, maintPerKm, otherExpenses, days) {
+    var kml = vehicle.km_per_litre || DEFAULT_KML[vehicle.vehicle_type] || 30;
+    var price = vehicle.fuel_price_per_litre || FUEL_PRICES['92'];
+    var fuelPerKm = price / kml;
+    var fuel = km * fuelPerKm;
+    var maint = (maintPerKm != null) ? km * maintPerKm : 0;
+    var deprPerKm = null, depr = 0, deprNote = '';
+    if (vehicle.purchase_price && vehicle.resale_value != null && vehicle.lifetime_km) {
+      deprPerKm = (vehicle.purchase_price - vehicle.resale_value) / vehicle.lifetime_km;
+      depr = km * deprPerKm;
+      deprNote = 'لكل كم';
+    } else if (vehicle.monthly_depreciation) {
+      depr = (vehicle.monthly_depreciation / 30) * (days || 1);
+      deprNote = 'حصة يومية من الإهلاك الشهري';
+    }
+    return {
+      km: km, kml: kml, price: price, fuelPerKm: fuelPerKm, fuel: fuel,
+      maintPerKm: maintPerKm, maint: maint,
+      deprPerKm: deprPerKm, depr: depr, deprNote: deprNote,
+      other: otherExpenses || 0,
+      total: fuel + maint + depr + (otherExpenses || 0)
+    };
+  }
+  function maintenancePerKm(expenses, trips, days) {
+    var since = new Date(); since.setDate(since.getDate() - (days || 30));
+    var maintSum = 0;
+    expenses.forEach(function (e) {
+      if (MAINT_CATS.indexOf(e.category) !== -1 && new Date(e.expense_date + 'T00:00:00') >= since) maintSum += num(e.amount);
+    });
+    var km = 0;
+    trips.forEach(function (t) { if (new Date(t.started_at) >= since) km += num(t.distance_km); });
+    if (km <= 0) return { perKm: null, maintSum: maintSum, km: km };
+    return { perKm: maintSum / km, maintSum: maintSum, km: km };
+  }
+
+  /* ============================================================
+     التنقل بين الشاشات
+     ============================================================ */
+  var currentScreen = 'home';
+  var parcelsFilter = 'today';
+  var reportRange = 'day';
+  var reportTab = 'daily'; // daily | monthly | rejected | money
+  var reportRunToken = 0; // آخر تشغيل تقرير بس هو اللي يكتب النتيجة (عشان تشغيل قديم متأخر ما يكتبش فوق تشغيل أحدث)
+  var lastReportText = '';
+  var lastReportRows = [];
+  var currentParcelId = null;
+  var selectedAssign = {};
+
+  function showScreen(name) {
+    currentScreen = name;
+    $$('.screen').forEach(function (s) { s.classList.toggle('active', s.dataset.screen === name); });
+    $$('.bottom-nav button').forEach(function (b) { b.classList.toggle('active', b.dataset.goto === name); });
+    window.scrollTo(0, 0);
+    stopScan();
+    if (name === 'home') renderHome();
+    if (name === 'shipments') renderShipments();
+    if (name === 'pending') renderPending();
+    if (name === 'costs') applyUiText();
+    if (name === 'edit-ui') renderEditUi();
+    if (name === 'parcel-add') { var pd = $('#p-date'); if (pd) pd.value = shipmentsDate || todayISO(); }
+    if (name === 'parcels') renderParcels();
+    if (name === 'parcel-detail') renderParcelDetail();
+    if (name === 'assign') renderAssign();
+    if (name === 'users') renderUsers();
+    if (name === 'user-add') renderUserAdd();
+    if (name === 'trip') renderTrip();
+    if (name === 'fuel') renderFuel();
+    if (name === 'expenses') renderExpenses();
+    if (name === 'vehicle') renderVehicle();
+    if (name === 'reports') renderReports();
+    if (name === 'settings') renderSettings();
+    if (name === 'scan') renderScan();
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-goto]');
+    if (t) { e.preventDefault(); showScreen(t.dataset.goto); }
+  });
+
+  /* ============================================================
+     المزامنة (Supabase — اختياري) وحالة الاتصال
+     ============================================================ */
+  var supabaseClient = null;
+  function loadSupabaseLib() {
+    return new Promise(function (resolve) {
+      if (window.supabase) return resolve(window.supabase);
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
+      s.onload = function () { resolve(window.supabase); };
+      s.onerror = function () { resolve(null); };
+      document.head.appendChild(s);
+    });
+  }
+  function supabaseConfigured() {
+    return !!(window.DELIVERY_CONFIGURED && window.DELIVERY_CONFIG && window.DELIVERY_CONFIG.supabaseUrl);
+  }
+
+  // الأعمدة المسموح مزامنتها لكل جدول في Supabase (مطابقة لـ supabase/schema.sql).
+  // أي حقل محلي زيادة (مثل _route_order) مبيتبعتش عشان الـ upsert ميفشلش.
+  var SYNC_COLUMNS = {
+    users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'created_at'],
+    parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'lat', 'lng', 'parcel_value', 'cod_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
+    assignments: ['id', 'parcel_id', 'from_user_id', 'to_user_id', 'assigned_at'],
+    events: ['id', 'parcel_id', 'user_id', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'cod_collected', 'note', 'photo_data', 'lat', 'lng', 'event_at', 'synced_at'],
+    expenses: ['id', 'user_id', 'category', 'amount', 'note', 'receipt_photo', 'expense_date', 'created_at'],
+    fuel: ['id', 'user_id', 'litres', 'amount', 'price_per_litre', 'odometer_km', 'fuel_type', 'logged_at'],
+    trips: ['id', 'user_id', 'vehicle_type', 'started_at', 'ended_at', 'distance_km', 'distance_source', 'odometer_start', 'odometer_end', 'created_at'],
+    vehicle_settings: ['user_id', 'vehicle_type', 'fuel_type', 'fuel_price_per_litre', 'km_per_litre', 'purchase_price', 'resale_value', 'lifetime_km', 'monthly_depreciation', 'fee_per_parcel', 'updated_at'],
+    app_settings: ['key', 'value', 'updated_at']
+  };
+  // delivery_events هو اسم الجدول في السحابة، و events هو اسم المخزن المحلي
+  function sanitizeForSync(table, record) {
+    if (table === 'app_settings') {
+      return { key: record.key || 'ui_text', value: record.value || '', updated_at: record.updated_at };
+    }
+    var supaTable = table === 'events' ? 'delivery_events' : table;
+    var cols = SYNC_COLUMNS[supaTable] || SYNC_COLUMNS[table];
+    if (!cols) return null;
+    var out = {};
+    cols.forEach(function (c) { if (record[c] !== undefined) out[c] = record[c]; });
+    // vehicle_settings مفتاحها user_id مش id المحلي
+    if (table === 'vehicle_settings' && !out.user_id && record.user_id) out.user_id = record.user_id;
+    return out;
+  }
+  function updateSyncBadge() {
+    var badge = $('#sync-status');
+    if (!badge) return Promise.resolve();
+    return dbGetAll('outbox').then(function (items) {
+      var pending = items.length;
+      if (!navigator.onLine) {
+        badge.textContent = pending ? ('أوفلاين • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'أوفلاين';
+        badge.dataset.state = 'offline';
+      } else if (!supabaseConfigured()) {
+        badge.textContent = pending ? ('وضع محلي • ' + fmtInt(pending) + ' محفوظة') : 'وضع محلي';
+        badge.dataset.state = 'local';
+      } else {
+        badge.textContent = pending ? ('متصل • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'متصل ✓';
+        badge.dataset.state = pending ? 'syncing' : 'online';
+      }
+      var note = $('#offline-note');
+      if (note) note.classList.toggle('is-offline', !navigator.onLine);
+    });
+  }
+  /* المزامنة التلقائية: كل تغيير أوفلاين بيدخل الـ outbox، وأول ما
+     النت يرجع التطبيق بيزامن لوحده من غير ما المستخدم يطلب —
+     من غير تنبيهات مزعجة (silent). الشارة في الهيدر بتوضح العدد
+     اللي لسه مستني. لو Supabase مش متوصّل أصلًا، مفيش حاجة تتزامن
+     والبيانات بتفضل محلية — وده مذكور في README صراحة. */
+  function syncOutbox(opts) {
+    opts = opts || {};
+    var silent = !!opts.silent;
+    updateSyncBadge();
+    if (!supabaseConfigured() || !navigator.onLine) {
+      if (!silent && !supabaseConfigured()) alert('المزامنة السحابية مش متوصلة لسه — التطبيق شغال في الوضع المحلي، والبيانات محفوظة على موبايلك. وصّل Supabase من الإعدادات (شوف README).');
+      return Promise.resolve(false);
+    }
+    return loadSupabaseLib().then(function (lib) {
+      if (!lib) { if (!silent) alert('مقدرتش أحمّل مكتبة Supabase — اتأكد من النت وحاول تاني.'); return false; }
+      if (!supabaseClient) supabaseClient = lib.createClient(window.DELIVERY_CONFIG.supabaseUrl, window.DELIVERY_CONFIG.supabaseAnonKey);
+      return dbGetAll('outbox').then(function (items) {
+        if (!items.length) { alert('مفيش حاجة بانتظار المزامنة — كل حاجة متزامنة.'); return true; }
+        var chain = Promise.resolve(0);
+        items.forEach(function (item) {
+          chain = chain.then(function (done) {
+            // حوّل السجل المحلي لأعمدة Supabase بس: الحقول المحلية
+            // الزيادة (مثل _route_order و updated_at) ملهاش أعمدة
+            // في السحابة ولو اتبعتت الـ upsert هيفشل.
+            var rec = sanitizeForSync(item.table, item.record);
+            if (!rec) return done; // سجل محلي بس — متزامنش
+            var supaTable = item.table === 'events' ? 'delivery_events' : item.table;
+            return supabaseClient.from(supaTable).upsert(rec).then(function (res) {
+              if (!res.error) return dbDelete('outbox', item.id).then(function () { return done + 1; });
+              return done;
+            }).catch(function () { return done; });
+          });
+        });
+        return chain.then(function (done) {
+          updateSyncBadge();
+          if (!silent) alert('اتزامن ' + done + ' من ' + items.length + ' سجل. لو فيه حاجة فشلت، هتفضل في قائمة الانتظار وتتحاول تاني.');
+          return done === items.length;
+        });
+      });
+    });
+  }
+  window.addEventListener('online', function () {
+    updateSyncBadge();
+    if (supabaseConfigured()) syncOutbox({ silent: true }); // النت رجع — زامن لوحدك
+  });
+  window.addEventListener('offline', updateSyncBadge);
+  // محاولة تلقائية كل دقيقة لما النت شغال — عشان التعديلات توصل
+  // للمشرف والمناديب من غير ما حد يضغط زرار.
+  setInterval(function () {
+    if (navigator.onLine && supabaseConfigured()) syncOutbox({ silent: true });
+  }, 60000);
+
+  /* ---------- تثبيت PWA + Service Worker + فحص التحديثات ----------
+     التطبيق بيفحص وجود نسخة جديدة على كل فتحة وكل 5 دقائق. لو فيه
+     نسخة جديدة، بيظهر بانر "تحديث جديد — حدّث" — مفيش نسخة قديمة
+     بتتخدم في صمت أيام. الضغط على "حدّث" بيبعت SKIP_WAITING للـ
+     Service Worker وبيعاد تحميل الصفحة بالنسخة الجديدة. */
+  function checkForAppUpdate(registration) {
+    if (!registration || !registration.update) return;
+    registration.update().catch(function () {});
+  }
+  function showUpdateBanner(registration) {
+    var banner = $('#update-banner');
+    if (!banner) return;
+    banner.hidden = false;
+    var btn = $('#update-btn');
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', function () {
+        if (registration && registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        else window.location.reload();
+      });
+    }
+  }
+  var swRegistration = null;
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        swRegistration = reg;
+        checkForAppUpdate(reg);
+        setInterval(function () { checkForAppUpdate(reg); }, 5 * 60 * 1000);
+        reg.addEventListener('updatefound', function () {
+          var nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', function () {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(reg);
+          });
+        });
+        if (reg.waiting && navigator.serviceWorker.controller) showUpdateBanner(reg);
+      }).catch(function () { /* فتح مباشر للملف — الـ SW بيحتاج خادم */ });
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', function () { window.location.reload(); });
+  }
+
+  /* ---------- تثبيت PWA + Service Worker ---------- */
+  var deferredPrompt = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault(); deferredPrompt = e;
+    var b = $('#install-btn'); if (b) b.hidden = false;
+  });
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.id === 'install-btn' && deferredPrompt) {
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.then(function () { deferredPrompt = null; $('#install-btn').hidden = true; });
+    }
+  });
+  // (تسجيل الـ Service Worker وفحص التحديثات فوق في بلوك المزامنة)
+
+  /* ============================================================
+     المصادقة: إعداد أول مرة + دخول
+     ============================================================ */
+  function loadCurrentUser() {
+    var sid = getSessionId();
+    if (!sid) return Promise.resolve(null);
+    return dbGet('users', sid).then(function (u) { currentUser = u; return u; });
+  }
+
+  function boot() {
+    return loadUiText().then(function () {
+      return dbGetAll('users').then(function (users) {
+      return loadCurrentUser().then(function (me) {
+        if (!users.length) { showScreen('setup'); updateSyncBadge(); return; }
+        if (!me) { showScreen('login'); updateSyncBadge(); return; }
+        showScreen('home'); updateSyncBadge();
+      });
+    });
+    });
+  }
+
+  function doLogin(username, password, msgEl) {
+    return dbGetAll('users').then(function (users) {
+      var u = null;
+      users.forEach(function (x) { if (x.username.toLowerCase() === String(username).trim().toLowerCase()) u = x; });
+      if (!u) { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; return false; }
+      return hashPassword(password).then(function (h) {
+        if (h !== u.password_hash) { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; return false; }
+        setSessionId(u.id); currentUser = u;
+        msgEl.textContent = ''; showScreen('home');
+        return true;
+      });
+    });
+  }
+
+  function createUserRecord(data) {
+    return hashPassword(data.password).then(function (h) {
+      var rec = {
+        id: uid(), username: String(data.username).trim(), display_name: data.name,
+        password_hash: h, role: data.role || 'courier', parent_id: data.parent_id || null,
+        phone: data.phone || '', vehicle_type: data.vehicle || 'motorcycle',
+        created_at: new Date().toISOString()
+      };
+      return saveRecord('users', rec).then(function () { return rec; });
+    });
+  }
+
+  /* ---------- بيانات تجريبية (للتجربة بس — بتتمسح من الإعدادات) ---------- */
+  function seedDemo() {
+    return dbGetAll('users').then(function (users) {
+      if (users.length) { alert('فيه حسابات موجودة أصلًا — امسح كل البيانات من الإعدادات الأول لو عايز تبدأ بالتجريبي.'); return false; }
+      var islam, omar, mohamed;
+      return createUserRecord({ name: 'إسلام', username: 'islam', password: 'islam123', role: 'main_admin', vehicle: 'motorcycle' })
+        .then(function (u) { islam = u; return createUserRecord({ name: 'عمر', username: 'omar', password: 'omar123', role: 'courier', parent_id: islam.id, vehicle: 'motorcycle' }); })
+        .then(function (u) { omar = u; return createUserRecord({ name: 'محمد', username: 'mohamed', password: 'mohamed123', role: 'courier', parent_id: islam.id, vehicle: 'car' }); })
+        .then(function (u) {
+          mohamed = u;
+          var districts = ['مدينة نصر', 'المعادي', 'شبرا', 'فيصل', 'التجمع'];
+          var names = ['أحمد علي', 'سارة حسن', 'محمود إبراهيم', 'منى عبد الله', 'كريم سعيد', 'هند محمد', 'يوسف أحمد', 'نورا خالد', 'عمر فاروق', 'ليلى سمير',
+            'طارق حسن', 'أمينة علي', 'حسن مصطفى', 'رنا أحمد', 'إبراهيم سيد', 'فاطمة علي', 'مصطفى كمال', 'دنيا محمد', 'شريف عادل', 'آية حسن'];
+          var chain = Promise.resolve();
+          names.forEach(function (nm, i) {
+            chain = chain.then(function () {
+              var to = i < 10 ? omar : mohamed;
+              var cod = 200 + (i * 37) % 800;
+              var parcel = {
+                id: uid(), awb: 'AWB' + (1000 + i), recipient_name: nm,
+                recipient_phone: '010' + String(10000000 + i * 12345).slice(0, 8),
+                address: 'شارع ' + (i + 1) + '، عمارة ' + (i + 2) + '، الدور ' + ((i % 5) + 1) + '، شقة ' + ((i % 10) + 1),
+                landmark: i % 2 ? 'جنب الجامع' : 'قدام الصيدلية',
+                district: districts[i % districts.length], governorate: 'القاهرة',
+                lat: null, lng: null,
+                parcel_value: cod + 100, cod_amount: cod, fee: 25,
+                status: 'assigned', failure_reason: '', rejection_reason: '', rejection_custom: '',
+                delivery_date: todayISO(),
+                assigned_to: to.id, handed_to: to.id,
+                created_by: islam.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+              };
+              return saveRecord('parcels', parcel).then(function () {
+                return saveRecord('assignments', { id: uid(), parcel_id: parcel.id, from_user_id: islam.id, to_user_id: to.id, assigned_at: new Date().toISOString() });
+              });
+            });
+          });
+          return chain.then(function () {
+            // 3 طرود متسلمة لعمر وطرد مرفوض (تجريبي) عشان التقرير والمعلّق يبقى فيهم أرقام
+            return dbGetAll('parcels');
+          }).then(function (parcels) {
+            var omarParcels = parcels.filter(function (p) { return p.assigned_to === omar.id; }).slice(0, 3);
+            var chain2 = Promise.resolve();
+            omarParcels.forEach(function (p) {
+              chain2 = chain2.then(function () {
+                p.status = 'delivered'; p.updated_at = new Date().toISOString();
+                return saveRecord('parcels', p).then(function () {
+                  return saveRecord('events', {
+                    id: uid(), parcel_id: p.id, user_id: omar.id, status: 'delivered', failure_reason: '', rejection_reason: '', rejection_custom: '',
+                    cod_collected: p.cod_amount, note: 'تجريبي', photo_data: '', lat: null, lng: null,
+                    event_at: new Date().toISOString(), synced_at: null
+                  });
+                });
+              });
+            });
+            // طرد رابع لعمر مرفوض بسبب "العميل رفض الاستلام" — يظهر في المعلّق
+            var rejectedOne = parcels.filter(function (p) { return p.assigned_to === omar.id; })[3];
+            if (rejectedOne) {
+              chain2 = chain2.then(function () {
+                rejectedOne.status = 'rejected';
+                rejectedOne.failure_reason = 'refused_customer';
+                rejectedOne.rejection_reason = 'refused_customer';
+                rejectedOne.rejection_custom = '';
+                rejectedOne.updated_at = new Date().toISOString();
+                return saveRecord('parcels', rejectedOne).then(function () {
+                  return saveRecord('events', {
+                    id: uid(), parcel_id: rejectedOne.id, user_id: omar.id, status: 'rejected',
+                    failure_reason: 'refused_customer', rejection_reason: 'refused_customer', rejection_custom: '',
+                    cod_collected: 0, note: 'تجريبي', photo_data: '', lat: null, lng: null,
+                    event_at: new Date().toISOString(), synced_at: null
+                  });
+                });
+              });
+            }
+            return chain2;
+          }).then(function () {
+            setSessionId(islam.id); currentUser = islam;
+            alert('البيانات التجريبية جاهزة ✅\n\nدخول الأدمن: islam / islam123\nدخول عمر: omar / omar123\nدخول محمد: mohamed / mohamed123\n\nفيه 20 طرد: 10 لعمر و10 لمحمد، و3 من طرود عمر متعلمين "اتسلم".');
+            showScreen('home');
+            return true;
+          });
+        });
+    });
+  }
+
+  /* ---------- الرئيسية (مختصرة: شحنات اليوم + معلّق + فلوس) ---------- */
+  function renderHome() {
+    if (!currentUser) return;
+    applyUiText();
+    $('#home-hello').textContent = 'أهلاً بيك يا ' + currentUser.display_name;
+    $('#home-role').textContent = ROLE_LABEL[currentUser.role] + ' • ' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل');
+    var assignBtn = $('#home-assign-btn'); if (assignBtn) assignBtn.style.display = canAssign(currentUser) ? '' : 'none';
+    var usersBtn = $('#home-users-btn'); if (usersBtn) usersBtn.style.display = currentUser.role !== 'courier' ? '' : 'none';
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2];
+      var mine = visibleParcels(currentUser, users, parcels);
+      var today = todayISO();
+      var todays = mine.filter(function (p) { return parcelDay(p) === today; });
+      var delivered = events.filter(function (e) { return e.status === 'delivered' && (e.event_at || '').slice(0, 10) === today && mine.some(function (p) { return p.id === e.parcel_id; }); });
+      var codToday = 0; delivered.forEach(function (e) { codToday += num(e.cod_collected); });
+      var rejectedCount = mine.filter(function (p) { return p.status === 'rejected'; }).length;
+      var remaining = mine.filter(function (p) { return (p.status === 'pending' || p.status === 'assigned') && parcelDay(p) <= today; }).length;
+      var pc = $('#home-pending-count'); if (pc) pc.textContent = rejectedCount;
+      $('#home-summary').innerHTML =
+        '<div class="stat-grid">' +
+        '<div class="stat"><div class="num">' + fmtInt(todays.length) + '</div><div class="lbl">شحنة النهاردة</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلم النهاردة ✓</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(rejectedCount) + '</div><div class="lbl">معلّق (مرفوض) ⏳</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(codToday) + '</div><div class="lbl">جنيه معاك النهاردة</div></div>' +
+        '</div>' +
+        (remaining ? '<p class="note">لسه باقي عليك <b>' + remaining + ' شحنة</b> مخلصتش — افتح «شحنات اليوم» وكمّلها.</p>' : '');
+    });
+  }
+
+  /* ---------- شحنات اليوم: اختار التاريخ ودخّل الشحنات ---------- */
+  var shipmentsDate = todayISO();
+  function renderShipments() {
+    if (!currentUser) return;
+    var d = $('#ship-date');
+    if (d) { if (!d.value) d.value = shipmentsDate; shipmentsDate = d.value; }
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
+      var users = all[0], parcels = visibleParcels(currentUser, users, all[1]), events = all[2];
+      var list = parcels.filter(function (p) { return parcelDay(p) === shipmentsDate; });
+      list.sort(function (a, b) {
+        var ra = (a._route_order == null ? 9999 : a._route_order);
+        var rb = (b._route_order == null ? 9999 : b._route_order);
+        if (ra !== rb) return ra - rb;
+        var dd = String(a.district || '').localeCompare(String(b.district || ''), 'ar');
+        return dd !== 0 ? dd : String(a.created_at).localeCompare(String(b.created_at));
+      });
+      var delivered = list.filter(function (p) { return p.status === 'delivered'; }).length;
+      var rejected = list.filter(function (p) { return p.status === 'rejected'; }).length;
+      var remaining = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; }).length;
+      var codToCollect = 0; list.forEach(function (p) { if (p.status !== 'delivered' && p.status !== 'returned') codToCollect += num(p.cod_amount); });
+      $('#ship-summary').innerHTML =
+        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة في اليوم ده</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(delivered) + '</div><div class="lbl">اتسلم ✓</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(rejected) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(remaining) + '</div><div class="lbl">باقي</div></div>';
+      var ul = $('#ship-list');
+      ul.innerHTML = list.map(function (p) { return parcelCard(p, users); }).join('');
+      $('#ship-empty').style.display = list.length ? 'none' : '';
+      $$('#ship-list li').forEach(function (li) {
+        li.addEventListener('click', function () { currentParcelId = li.dataset.parcelId; showScreen('parcel-detail'); });
+      });
+    });
+  }
+
+  /* ---------- الحاجات المعلّقة: مرفوضة لحد ما ترجع الشركة ---------- */
+  function renderPending() {
+    if (!currentUser) return;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
+      var list = parcels.filter(function (p) { return p.status === 'rejected'; });
+      list.sort(function (a, b) { return String(b.updated_at || '').localeCompare(String(a.updated_at || '')); });
+      var ul = $('#pending-list');
+      ul.innerHTML = list.map(function (p) {
+        var reason = rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
+        return '<li><div class="title">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
+          '<div class="meta">' + esc(p.district || '') + ' — ' + esc(p.address) + '</div>' +
+          '<div>سبب الرفض: <b>' + esc(reason || '—') + '</b></div>' +
+          '<div>التحصيل: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه • قيمة الطرد: ' + fmtInt(p.parcel_value) + ' جنيه</div>' +
+          '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+          '<button type="button" class="btn btn-green" data-return-company="' + p.id + '">↩️ تم الإعادة للشركة</button>' +
+          '<button type="button" class="btn btn-secondary" data-open-parcel="' + p.id + '">فتح الطرد</button>' +
+          '</div></li>';
+      }).join('');
+      $('#pending-empty').style.display = list.length ? 'none' : '';
+      $$('#pending-list [data-return-company]').forEach(function (btn) {
+        btn.addEventListener('click', function () { returnToCompany(btn.dataset.returnCompany); });
+      });
+      $$('#pending-list [data-open-parcel]').forEach(function (btn) {
+        btn.addEventListener('click', function () { currentParcelId = btn.dataset.openParcel; showScreen('parcel-detail'); });
+      });
+    });
+  }
+  function returnToCompany(parcelId) {
+    dbGet('parcels', parcelId).then(function (p) {
+      if (!p) return;
+      p.status = 'returned'; p.updated_at = new Date().toISOString();
+      return saveRecord('parcels', p).then(function () {
+        return saveRecord('events', {
+          id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'returned',
+          failure_reason: p.failure_reason || '', rejection_reason: p.rejection_reason || '', rejection_custom: p.rejection_custom || '',
+          cod_collected: 0, note: 'تم الإعادة للشركة', photo_data: '', lat: null, lng: null,
+          event_at: new Date().toISOString(), synced_at: null
+        });
+      });
+    }).then(function () { renderPending(); renderHome(); });
+  }
+
+  /* ============================================================
+     الطرود: قايمة + إضافة + تفاصيل وتعليم
+     ============================================================ */
+  function parcelStatusBadge(p) {
+    return '<span class="badge ' + p.status + '">' + (STATUS_LABEL[p.status] || p.status) + '</span>';
+  }
+  function parcelCard(p, users) {
+    var assignee = '';
+    if (p.assigned_to) {
+      var u = null; users.forEach(function (x) { if (x.id === p.assigned_to) u = x; });
+      if (u) assignee = ' • مع: ' + esc(u.display_name);
+    }
+    return '<li data-parcel-id="' + p.id + '" style="cursor:pointer">' +
+      '<div class="title">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
+      '<div class="meta">' + esc(p.district || '') + ' — ' + esc(p.address) + (p.landmark ? ' • 📍 ' + esc(p.landmark) : '') + '</div>' +
+      '<div class="meta">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • #' + esc(p.awb) : '') + assignee + '</div>' +
+      '<div>التحصيل: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه • قيمة الطرد: ' + fmtInt(p.parcel_value) + ' جنيه</div>' +
+      '</li>';
+  }
+
+  function renderParcels() {
+    if (!currentUser) return;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
+      var list = parcels.slice();
+      if (parcelsFilter === 'today') list = list.filter(function (p) { return parcelDay(p) === todayISO(); });
+      else if (parcelsFilter !== 'all') list = list.filter(function (p) { return p.status === parcelsFilter; });
+      // الترتيب الافتراضي: ترتيب الطريق المحفوظ أولًا (لو اترتب بالدور)،
+      // وبعدين بالمنطقة ثم بالترتيب اللي اتسجل بيه
+      list.sort(function (a, b) {
+        var ra = (a._route_order == null ? 9999 : a._route_order);
+        var rb = (b._route_order == null ? 9999 : b._route_order);
+        if (ra !== rb) return ra - rb;
+        var d = String(a.district || '').localeCompare(String(b.district || ''), 'ar');
+        return d !== 0 ? d : String(a.created_at).localeCompare(String(b.created_at));
+      });
+      $('#parcels-count').textContent = 'المعروض: ' + list.length + ' طرد (من إجمالي ' + parcels.length + ' طرد ظاهر لك)';
+      var ul = $('#parcels-list');
+      ul.innerHTML = list.map(function (p) { return parcelCard(p, users); }).join('');
+      $('#parcels-empty').style.display = list.length ? 'none' : '';
+      $$('#parcels-list li').forEach(function (li) {
+        li.addEventListener('click', function () { currentParcelId = li.dataset.parcelId; showScreen('parcel-detail'); });
+      });
+    });
+  }
+
+  function renderParcelDetail() {
+    if (!currentUser || !currentParcelId) return;
+    Promise.all([dbGet('parcels', currentParcelId), dbGetAll('users'), dbGetAll('events')]).then(function (all) {
+      var p = all[0], users = all[1], events = all[2].filter(function (e) { return e.parcel_id === currentParcelId; });
+      if (!p) { $('#parcel-detail').innerHTML = '<p class="note bad">الطرد مش موجود.</p>'; return; }
+      var assignee = '—';
+      if (p.assigned_to) { var u = null; users.forEach(function (x) { if (x.id === p.assigned_to) u = x; }); if (u) assignee = esc(u.display_name); }
+      var attempts = events.filter(function (e) { return e.status === 'failed'; }).length;
+      var html = '<div class="card">' +
+        '<div class="title" style="font-size:22px;font-weight:bold">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
+        '<div class="kv"><span>رقم الشحنة</span><b>' + esc(p.awb || '—') + '</b></div>' +
+        '<div class="kv"><span>التليفون</span><b>' + esc(p.recipient_phone || '—') + '</b></div>' +
+        '<div class="kv"><span>العنوان</span><span>' + esc(p.address) + '</span></div>' +
+        '<div class="kv"><span>العلامة المميزة</span><span>' + esc(p.landmark || '—') + '</span></div>' +
+        '<div class="kv"><span>المنطقة</span><span>' + esc(p.district || '—') + ' — ' + esc(p.governorate || '') + '</span></div>' +
+        '<div class="kv"><span>مع مين دلوقتي</span><span>' + assignee + '</span></div>' +
+        '<div class="kv"><span>محاولات فاشلة</span><b>' + attempts + ' من 3</b></div>' +
+        '<div style="margin-top:10px">قيمة الطرد: <span class="big">' + fmtInt(p.parcel_value) + '</span> جنيه<br>المفروض تلم: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه • أجرك: ' + fmtInt(p.fee) + ' جنيه</div>' +
+        '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' +
+        (p.recipient_phone ? '<a class="btn btn-green" href="' + telLink(p.recipient_phone) + '">📞 اتصل بالعميل</a>' : '') +
+        (p.recipient_phone ? '<a class="btn btn-secondary" href="' + waLink(p.recipient_phone) + '" target="_blank" rel="noopener">💬 واتساب</a>' : '') +
+        '<a class="btn btn-secondary" href="' + mapsQuery(p) + '" target="_blank" rel="noopener">🗺️ جوجل مابس</a>' +
+        '</div></div>';
+      $('#parcel-detail').innerHTML = html;
+      $('#pd-cod').value = p.cod_amount || '';
+      // شبكة أسباب الرفض: 5 أسباب بالظبط + "غير ذلك" (بتتقرا من نصوص الواجهة)
+      renderReasonGrid();
+      $('#parcel-history').innerHTML = events.length ? '<div class="card"><h3>سجل الطرد</h3>' + events.slice().reverse().map(function (e) {
+        var who = ''; users.forEach(function (x) { if (x.id === e.user_id) who = x.display_name; });
+        return '<div class="kv"><span>' + (STATUS_LABEL[e.status] || e.status) + ((e.status === 'rejected' || e.status === 'failed') ? ' — ' + esc(rejectionLabel(e.rejection_reason || e.failure_reason, e.rejection_custom)) : '') + ' • ' + esc(who) + '</span><b>' + niceDate((e.event_at || '').slice(0, 10)) + ' ' + niceTime(e.event_at) + '</b></div>' +
+          (e.cod_collected ? '<div class="meta">اتحصّل: ' + fmtInt(e.cod_collected) + ' جنيه</div>' : '') +
+          (e.photo_data ? '<div><img src="' + e.photo_data + '" alt="صورة إثبات" style="max-width:100%;border-radius:12px;margin-top:8px"></div>' : '');
+      }).join('') + '</div>' : '';
+    });
+  }
+
+  function compressPhoto(file) {
+    return new Promise(function (resolve) {
+      if (!file) return resolve('');
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        var max = 800, w = img.width, h = img.height;
+        if (w > max || h > max) { var r = Math.min(max / w, max / h); w = Math.round(w * r); h = Math.round(h * r); }
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.7));
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(''); };
+      img.src = url;
+    });
+  }
+
+  /* شبكة أسباب الرفض — 5 أسباب بالظبط + غير ذلك (بتتقرا من نصوص الواجهة
+     اللي الأدمن الرئيسي بيعدّلها، فالأزرار بتتولد ديناميكيًا). */
+  function renderReasonGrid() {
+    var grid = $('#pd-reason-grid');
+    if (!grid) return;
+    selectedRejectReason = ''; selectedRejectCustom = '';
+    var wrap = $('#pd-reason-custom-wrap'); if (wrap) wrap.hidden = true;
+    var custom = $('#pd-reason-custom'); if (custom) custom.value = '';
+    var html = (uiText.rejection_reasons || []).map(function (r) {
+      return '<button type="button" class="reason-btn" data-reason="' + esc(r.key) + '" aria-pressed="false"><span class="ico">' + esc(r.icon || '❌') + '</span>' + esc(r.label) + '</button>';
+    }).join('');
+    html += '<button type="button" class="reason-btn other" data-reason="other" aria-pressed="false"><span class="ico">✏️</span>' + esc(uiText.rejection_other_label || 'غير ذلك') + '</button>';
+    grid.innerHTML = html;
+    $$('#pd-reason-grid .reason-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        $$('#pd-reason-grid .reason-btn').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+        btn.setAttribute('aria-pressed', 'true');
+        selectedRejectReason = btn.dataset.reason;
+        var w = $('#pd-reason-custom-wrap');
+        if (w) w.hidden = selectedRejectReason !== 'other';
+      });
+    });
+  }
+
+  function markParcel(status) {
+    var msg = $('#pd-msg');
+    if (status === 'rejected') {
+      if (!selectedRejectReason) { msg.textContent = 'اختار سبب الرفض الأول — إجباري.'; msg.className = 'form-msg err'; return; }
+      if (selectedRejectReason === 'other' && !($('#pd-reason-custom').value || '').trim()) {
+        msg.textContent = 'اكتب سبب الرفض بنفسك — إجباري مع "غير ذلك".'; msg.className = 'form-msg err'; return;
+      }
+    }
+    var cod = num($('#pd-cod').value, 0);
+    if (status === 'delivered' && cod <= 0 && currentParcelId) {
+      // تحصيل صفر مسموح (طرد مدفوع مقدمًا) — بس أكّد للمستخدم
+      if (!confirm('التحصيل اللي اتكتب صفر — يعني الطرد ده مدفوع مقدمًا ومفيش فلوس تتلم؟')) return;
+    }
+    dbGet('parcels', currentParcelId).then(function (p) {
+      if (!p) return;
+      var photoInput = $('#pd-photo');
+      var file = photoInput && photoInput.files && photoInput.files[0];
+      return compressPhoto(file).then(function (photo) {
+        var reasonKey = status === 'rejected' ? selectedRejectReason : '';
+        var reasonCustom = status === 'rejected' && selectedRejectReason === 'other' ? ($('#pd-reason-custom').value || '').trim() : '';
+        var ev = {
+          id: uid(), parcel_id: p.id, user_id: currentUser.id, status: status,
+          failure_reason: reasonKey, rejection_reason: reasonKey, rejection_custom: reasonCustom,
+          cod_collected: status === 'delivered' ? cod : 0,
+          note: $('#pd-note').value || '', photo_data: photo || '', lat: null, lng: null,
+          event_at: new Date().toISOString(), synced_at: null
+        };
+        // GPS لحظة الفعل (لو متاح) — مش لحظة المزامنة
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(function (pos) {
+            ev.lat = pos.coords.latitude; ev.lng = pos.coords.longitude;
+            saveRecord('events', ev);
+          }, function () { saveRecord('events', ev); }, { timeout: 4000 });
+        } else { saveRecord('events', ev); }
+        p.status = status;
+        if (reasonKey) { p.failure_reason = reasonKey; p.rejection_reason = reasonKey; p.rejection_custom = reasonCustom; }
+        if (status === 'rescheduled') {
+          // تأجيل لليوم التالي: الطرد بيتنقل لتاريخ بكرة
+          p.delivery_date = addDaysISO(parcelDay(p), 1);
+        }
+        p.updated_at = new Date().toISOString();
+        return saveRecord('parcels', p).then(function () {
+          var label = status === 'rejected' ? 'مرفوضة' : (STATUS_LABEL[status] || status);
+          msg.textContent = '✅ اتسجل: ' + label + (status === 'rejected' ? ' — هتلاقيها في «الحاجات المعلّقة»' : status === 'rescheduled' ? ' — اتنقلت لبكرة' : '');
+          msg.className = 'form-msg ok';
+          if (navigator.vibrate) navigator.vibrate(80);
+          setTimeout(function () { showScreen(status === 'rejected' ? 'pending' : 'shipments'); }, 700);
+        });
+      });
+    });
+  }
+
+  /* ---------- مسح الباركود ---------- */
+  var scanStream = null, scanRaf = null, scanLastCode = '', scanLastAt = 0;
+  function stopScan() {
+    if (scanRaf) cancelAnimationFrame(scanRaf);
+    scanRaf = null;
+    if (scanStream) { scanStream.getTracks().forEach(function (t) { t.stop(); }); scanStream = null; }
+    var v = $('#scan-video'); if (v) v.srcObject = null;
+  }
+  function renderScan() {
+    if (!currentUser) return;
+    dbGetAll('users').then(function (users) {
+      return dbGetAll('parcels').then(function (parcels) {
+        var mine = visibleParcels(currentUser, users, parcels);
+        $('#scan-total').textContent = mine.length;
+        var today = todayISO();
+        var scanned = mine.filter(function (p) { return (p.created_at || '').slice(0, 10) === today; }).length;
+        $('#scan-count').textContent = scanned;
+      });
+    });
+  }
+  function handleScannedCode(code) {
+    var now = Date.now();
+    if (code === scanLastCode && now - scanLastAt < 3000) return; // تجاهل التكرار السريع
+    scanLastCode = code; scanLastAt = now;
+    if (navigator.vibrate) navigator.vibrate(120);
+    $('#scan-msg').textContent = 'اتمسح: ' + code + ' — بندوّر عليه…';
+    dbGetAll('parcels').then(function (parcels) {
+      var p = null;
+      parcels.forEach(function (x) { if (String(x.awb || '').trim().toLowerCase() === String(code).trim().toLowerCase()) p = x; });
+      var ul = $('#scan-results');
+      if (!p) {
+        $('#scan-msg').textContent = '⚠️ الرقم ده مش موجود في الطرود — ممكن تسجله كطرد جديد من «سجّل طرد جديد».';
+        $('#scan-msg').className = 'form-msg err';
+        return;
+      }
+      $('#scan-msg').textContent = '✅ لقيته: ' + p.recipient_name + ' — ' + (STATUS_LABEL[p.status] || p.status);
+      $('#scan-msg').className = 'form-msg ok';
+      dbGetAll('users').then(function (users) {
+        ul.innerHTML = parcelCard(p, users) + ul.innerHTML;
+        var li = ul.querySelector('li');
+        if (li) li.addEventListener('click', function () { currentParcelId = p.id; stopScan(); showScreen('parcel-detail'); });
+      });
+      renderScan();
+    });
+  }
+  function startScan() {
+    var video = $('#scan-video'), status = $('#scan-status');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      status.textContent = 'الكاميرا مش متاحة في المتصفح ده — اكتب الرقم يدوي تحت.'; return;
+    }
+    if (!('BarcodeDetector' in window)) {
+      status.textContent = 'المتصفح ده مش بيدعم مسح الباركود تلقائي — الكاميرا هتشتغل للتصوير، واكتب الرقم يدوي تحت.';
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (stream) {
+      scanStream = stream; video.srcObject = stream; video.play();
+      status.textContent = 'الكاميرا شغالة — وجّهها للباركود…';
+      var detector = ('BarcodeDetector' in window) ? new BarcodeDetector({ formats: ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a'] }) : null;
+      if (!detector) return;
+      var loop = function () {
+        if (!scanStream) return;
+        detector.detect(video).then(function (codes) {
+          if (codes && codes.length && codes[0].rawValue) handleScannedCode(codes[0].rawValue);
+        }).catch(function () {});
+        scanRaf = requestAnimationFrame(loop);
+      };
+      loop();
+    }).catch(function () { status.textContent = 'مقدرتش أفتح الكاميرا — اتأكد من الإذن، أو اكتب الرقم يدوي.'; });
+  }
+
+  /* ---------- توزيع الطرود (تسليم لمندوب فرعي) ---------- */
+  function renderAssign() {
+    if (!currentUser) return;
+    if (!canAssign(currentUser)) {
+      $('#assign-list').innerHTML = '';
+      $('#assign-empty').textContent = 'التوزيع للأدمن (رئيسي أو فرعي) بس — انت مندوب عادي، طرودك بتظهر لك في «طرودي».';
+      $('#assign-empty').style.display = '';
+      $('#assign-btn').disabled = true;
+      return;
+    }
+    $('#assign-btn').disabled = false;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], parcels = all[1];
+      var ids = visibleUserIds(currentUser, users);
+      var targets = users.filter(function (u) { return ids.indexOf(u.id) !== -1 && u.id !== currentUser.id; });
+      var sel = $('#assign-to');
+      sel.innerHTML = targets.map(function (u) { return '<option value="' + u.id + '">' + esc(u.display_name) + ' — ' + ROLE_LABEL[u.role] + '</option>'; }).join('') || '<option value="">مفيش حد تحتك لسه — اعمل حساب مندوب الأول</option>';
+      var mine = visibleParcels(currentUser, users, parcels).filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      $('#assign-count').textContent = 'اختار من الطرود الجاهزة (' + mine.length + ') — اللي متعلم عليه هيتسلم للمندوب المختار.';
+      var ul = $('#assign-list');
+      ul.innerHTML = mine.map(function (p) {
+        var checked = selectedAssign[p.id] ? 'checked' : '';
+        return '<li><label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">' +
+          '<input type="checkbox" data-assign-id="' + p.id + '" ' + checked + ' style="width:28px;height:28px;min-height:28px">' +
+          '<span><span class="title">' + esc(p.recipient_name) + '</span> ' + parcelStatusBadge(p) + '<br>' +
+          '<span class="meta">' + esc(p.district || '') + ' — ' + esc(p.address) + '</span><br>' +
+          'التحصيل: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه</span></label></li>';
+      }).join('');
+      $('#assign-empty').style.display = mine.length ? 'none' : '';
+      $$('#assign-list input[type=checkbox]').forEach(function (cb) {
+        cb.addEventListener('change', function () { selectedAssign[cb.dataset.assignId] = cb.checked; });
+      });
+    });
+  }
+
+  /* ---------- المستخدمون / الشجرة ---------- */
+  function renderUsers() {
+    if (!currentUser) return;
+    dbGetAll('users').then(function (users) {
+      var ids = visibleUserIds(currentUser, users);
+      var visible = users.filter(function (u) { return ids.indexOf(u.id) !== -1; });
+      var note = $('#users-note');
+      if (note) {
+        note.textContent = currentUser.role === 'main_admin'
+          ? 'شجرة الأدمن — انت الأدمن الرئيسي وشايف الكل: ' + users.length + ' مستخدم. الأدمن الفرعي يشوف اللي تحته بس، والمندوب العادي يشوف الجزء بتاعه بس.'
+          : 'شجرة الأدمن — انت شايف ' + visible.length + ' مستخدم من اللي تحتك. الأدمن الفرعي يشوف اللي تحته بس، والمندوب العادي يشوف الجزء بتاعه بس.';
+      }
+      var byParent = {};
+      visible.forEach(function (u) { var k = u.parent_id || 'root'; (byParent[k] = byParent[k] || []).push(u); });
+      function treeHtml(parentId, depth) {
+        var kids = byParent[parentId] || [];
+        if (!kids.length) return '';
+        return '<ul class="list' + (depth ? ' tree' : '') + '">' + kids.map(function (u) {
+          var me = u.id === currentUser.id ? ' (انت)' : '';
+          return '<li><div class="title">' + esc(u.display_name) + me + '</div>' +
+            '<div class="meta">' + ROLE_LABEL[u.role] + ' • @' + esc(u.username) + (u.phone ? ' • ' + esc(u.phone) : '') + ' • ' + (u.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</div>' +
+            treeHtml(u.id, depth + 1) + '</li>';
+        }).join('') + '</ul>';
+      }
+      $('#users-tree').innerHTML = treeHtml('root', 0) || '<p class="empty-state">مفيش مستخدمين ظاهرين لك.</p>';
+      $('#users-add-btn').style.display = canCreateRole(currentUser, 'courier') ? '' : 'none';
+    });
+  }
+  function renderUserAdd() {
+    if (!currentUser) return;
+    dbGetAll('users').then(function (users) {
+      var ids = visibleUserIds(currentUser, users);
+      var parents = users.filter(function (u) { return ids.indexOf(u.id) !== -1; });
+      var sel = $('#u-parent');
+      sel.innerHTML = parents.map(function (u) {
+        return '<option value="' + u.id + '"' + (u.id === currentUser.id ? ' selected' : '') + '>' + esc(u.display_name) + ' — ' + ROLE_LABEL[u.role] + '</option>';
+      }).join('');
+      var roleSel = $('#u-role');
+      if (currentUser.role === 'sub_admin') {
+        roleSel.innerHTML = '<option value="courier">🚴 مندوب عادي</option>';
+      }
+    });
+  }
+
+  /* ============================================================
+     المشاوير (GPS — والموبايل مفتوح بس) + العداد + يدوي
+     ============================================================ */
+  var activeTrip = null, gpsWatchId = null, gpsLast = null, gpsTimer = null, tripStartTs = 0;
+  function renderTrip() {
+    if (!currentUser) return;
+    dbGetAll('trips').then(function (trips) {
+      var today = todayISO();
+      var mine = trips.filter(function (t) { return t.user_id === currentUser.id && (t.started_at || '').slice(0, 10) === today; });
+      $('#trips-list').innerHTML = mine.slice().reverse().map(function (t) {
+        return '<li><div class="title">' + fmt(t.distance_km) + ' كم</div>' +
+          '<div class="meta">المصدر: ' + ({ gps: 'GPS (والموبايل مفتوح)', odometer: 'فرق العداد', manual: 'إدخال يدوي', planned: 'مسافة مخططة' })[t.distance_source] + ' • ' + niceTime(t.started_at) + (t.ended_at ? ' ← ' + niceTime(t.ended_at) : '') + ' • ' + (t.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</div></li>';
+      }).join('');
+      $('#trips-empty').style.display = mine.length ? 'none' : '';
+    });
+    if (!activeTrip) {
+      $('#trip-live-km').textContent = '0.0';
+      $('#trip-live-time').textContent = '0:00';
+      $('#trip-status').textContent = 'مفيش مشوار شغال دلوقتي.';
+      $('#trip-start-btn').disabled = false; $('#trip-end-btn').disabled = true;
+    }
+  }
+  function startTrip() {
+    if (!navigator.geolocation) { alert('المتصفح ده مش بيدعم GPS — استخدم العداد أو الإدخال اليدوي تحت.'); return; }
+    tripStartTs = Date.now();
+    activeTrip = { id: uid(), user_id: currentUser.id, vehicle_type: currentUser.vehicle_type || 'motorcycle', started_at: new Date().toISOString(), ended_at: null, distance_km: 0, distance_source: 'gps', odometer_start: null, odometer_end: null, created_at: new Date().toISOString() };
+    gpsLast = null;
+    $('#trip-status').textContent = 'المشوار شغال — خلّي التطبيق مفتوح قدامك عشان الـ GPS يتتبع. (مفيش تتبع في الخلفية في الـ PWA)';
+    $('#trip-start-btn').disabled = true; $('#trip-end-btn').disabled = false;
+    gpsWatchId = navigator.geolocation.watchPosition(function (pos) {
+      var p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      if (pos.coords.accuracy && pos.coords.accuracy > 60) return; // تجاهل قراءات ضعيفة الدقة
+      if (gpsLast) {
+        var d = haversineKm(gpsLast, p);
+        if (d > 0.01) activeTrip.distance_km += d; // تجاهل الاهتزاز أقل من 10 متر
+      }
+      gpsLast = p;
+      $('#trip-live-km').textContent = fmt(activeTrip.distance_km);
+    }, function () { $('#trip-status').textContent = '⚠️ الـ GPS مش شغال — اتأكد من الإذن، أو كمّل بالعداد/يدوي.'; }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+    gpsTimer = setInterval(function () {
+      var s = Math.floor((Date.now() - tripStartTs) / 1000);
+      $('#trip-live-time').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }, 1000);
+  }
+  function endTrip() {
+    if (!activeTrip) return;
+    if (gpsWatchId != null) navigator.geolocation.clearWatch(gpsWatchId);
+    if (gpsTimer) clearInterval(gpsTimer);
+    gpsWatchId = null; gpsTimer = null;
+    activeTrip.ended_at = new Date().toISOString();
+    activeTrip.distance_km = Math.round(activeTrip.distance_km * 100) / 100;
+    var trip = activeTrip; activeTrip = null;
+    saveRecord('trips', trip).then(function () {
+      alert('المشوار اتحفظ ✅ المسافة: ' + fmt(trip.distance_km) + ' كم (مصدر: GPS).');
+      renderTrip();
+    });
+  }
+
+  /* ============================================================
+     البنزين — تعليم كم/لتر
+     ============================================================ */
+  function renderFuel() {
+    if (!currentUser) return;
+    getVehicleSettings(currentUser.id).then(function (v) {
+      var priceEl = $('#f-price'); if (priceEl && !priceEl.value) priceEl.value = v.fuel_price_per_litre || 22.25;
+      var typeEl = $('#f-type'); if (typeEl) typeEl.value = v.fuel_type || '92';
+    });
+    Promise.all([dbGetAll('fuel'), dbGetAll('trips')]).then(function (all) {
+      var logs = all[0].filter(function (f) { return f.user_id === currentUser.id; }).sort(function (a, b) { return String(b.logged_at).localeCompare(String(a.logged_at)); });
+      var learned = learnedKmL(logs);
+      $('#fuel-learned').innerHTML = learned ?
+        '<h3>استهلاكك الحقيقي (متعلَّم من التعبئات)</h3><div class="money">' + fmt(learned.kml) + ' <small>كم/لتر</small></div><p class="muted">من ' + learned.points + ' تعبئة بعدّاد، إجمالي ' + fmtInt(learned.km) + ' كم ÷ ' + fmt(learned.litres) + ' لتر. الرقم ده هو اللي بيتحسب بيه البنزين في التقرير.</p>' :
+        '<h3>استهلاكك الحقيقي</h3><p class="muted">لسه متعلمناش استهلاكك — سجّل تعبئتين على الأقل بقراءة العداد، والتطبيق هيحسب كم/لتر لوحده. لحد ما يحصل ده، بيستخدم الرقم اللي في إعدادات المركبة.</p>';
+      $('#fuel-list').innerHTML = logs.slice(0, 20).map(function (f) {
+        return '<li><div class="title">' + fmt(f.litres) + ' لتر • ' + fmtInt(f.amount) + ' جنيه</div><div class="meta">' + niceDate((f.logged_at || '').slice(0, 10)) + ' ' + niceTime(f.logged_at) + (f.odometer_km != null ? ' • العداد: ' + fmtInt(f.odometer_km) + ' كم' : '') + ' • ' + esc(f.fuel_type || '') + '</div></li>';
+      }).join('');
+      $('#fuel-empty').style.display = logs.length ? 'none' : '';
+    });
+  }
+
+  /* ============================================================
+     المصاريف
+     ============================================================ */
+  function renderExpenses() {
+    if (!currentUser) return;
+    var d = $('#e-date'); if (d && !d.value) d.value = todayISO();
+    dbGetAll('expenses').then(function (all) {
+      var today = todayISO();
+      var mine = all.filter(function (e) { return e.user_id === currentUser.id && e.expense_date === today; });
+      $('#expenses-list').innerHTML = mine.slice().reverse().map(function (e) {
+        return '<li><div class="title">' + (CAT_LABEL[e.category] || e.category) + ' — <span class="big">' + fmtInt(e.amount) + '</span> جنيه</div><div class="meta">' + esc(e.note || '') + '</div></li>';
+      }).join('');
+      $('#expenses-empty').style.display = mine.length ? 'none' : '';
+    });
+  }
+
+  /* ============================================================
+     المركبة والتكاليف
+     ============================================================ */
+  function renderVehicle() {
+    if (!currentUser) return;
+    getVehicleSettings(currentUser.id).then(function (v) {
+      $('#v-type').value = v.vehicle_type;
+      $('#v-fuel-type').value = v.fuel_type;
+      $('#v-price').value = v.fuel_price_per_litre;
+      $('#v-kml').value = v.km_per_litre || '';
+      $('#v-fee').value = v.fee_per_parcel || '';
+      $('#v-purchase').value = v.purchase_price || '';
+      $('#v-resale').value = v.resale_value || '';
+      $('#v-lifetime').value = v.lifetime_km || '';
+      $('#v-monthly-dep').value = v.monthly_depreciation || '';
+      return dbGetAll('fuel').then(function (logs) {
+        var learned = learnedKmL(logs.filter(function (f) { return f.user_id === currentUser.id; }));
+        $('#v-kml-note').textContent = learned ? 'التطبيق اتعلم من تعبئاتك: ' + fmt(learned.kml) + ' كم/لتر — لو وافقت، اكتب الرقم ده في الخانة فوق.' : 'لسه مفيش تعبئات بعدّاد كفاية عشان نتعلم — الرقم الافتراضي: موتوسيكل 30 كم/لتر، عربية صغيرة 15 كم/لتر.';
+        var bd = costBreakdown(v, 100, null, 0, 1);
+        $('#vehicle-summary').innerHTML = '<h3>تكلفتك لكل 100 كم (حسب إعداداتك الحالية)</h3>' +
+          '<div class="kv"><span>بنزين (100 كم)</span><b>' + fmt(bd.fuel) + ' جنيه</b></div>' +
+          '<div class="kv"><span>بنزين لكل كم</span><b>' + fmt(bd.fuelPerKm) + ' جنيه/كم</b></div>' +
+          '<div class="kv"><span>إهلاك لكل كم</span><b>' + (bd.deprPerKm != null ? fmt(bd.deprPerKm) + ' جنيه/كم' : (v.monthly_depreciation ? fmt(v.monthly_depreciation / 30) + ' جنيه/يوم (من الشهري)' : '— حدد أرقام الإهلاك فوق')) + '</b></div>' +
+          '<p class="muted">الصيانة لكل كم بتتحسب من مصاريفك الفعلية (آخر 30 يوم ÷ كيلومترات نفس الفترة) وبتظهر في التقرير — مش رقم ثابت هنا.</p>';
+      });
+    });
+  }
+
+  /* ============================================================
+     التقارير — حساب اليوم / الأسبوع + اللي المفروض يجيبوا فلوس
+     ============================================================ */
+  function renderReports() {
+    if (!currentUser) return;
+    applyUiText();
+    var d = $('#report-date'); if (d && !d.value) d.value = todayISO();
+    var m = $('#report-month'); if (m && !m.value) m.value = todayISO().slice(0, 7);
+    var mw = $('#report-month-wrap'); if (mw) mw.hidden = reportTab !== 'monthly';
+    $$('#report-tabs .chip').forEach(function (c) { c.setAttribute('aria-pressed', String(c.dataset.tab === reportTab)); });
+    dbGetAll('users').then(function (users) {
+      var ids = visibleUserIds(currentUser, users);
+      var scope = $('#report-scope');
+      var cur = scope.value;
+      scope.innerHTML = '<option value="me">أنا بس (' + esc(currentUser.display_name) + ')</option>' +
+        (currentUser.role !== 'courier' ? '<option value="team">كل اللي تحتي</option>' : '') +
+        ids.filter(function (id) { return id !== currentUser.id; }).map(function (id) {
+          var u = null; users.forEach(function (x) { if (x.id === id) u = x; });
+          return u ? '<option value="' + u.id + '">' + esc(u.display_name) + '</option>' : '';
+        }).join('');
+      if (cur) scope.value = cur;
+    });
+    runReport();
+  }
+
+  function runReport() {
+    if (!currentUser) return;
+    var token = ++reportRunToken;
+    if (reportTab === 'monthly') return runMonthlyReport(token);
+    if (reportTab === 'rejected') return runRejectedReport(token);
+    if (reportTab === 'money') return runMoneyReport(token);
+    return runDailyReport(token);
+  }
+
+  function runDailyReport(token) {
+    if (!currentUser) return;
+    var dateISO = $('#report-date').value || todayISO();
+    var scope = $('#report-scope').value || 'me';
+    var days = 1;
+    var fromISO = dateISO;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses'), dbGetAll('fuel')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2], trips = all[3], expenses = all[4], fuelLogs = all[5];
+      var targetIds;
+      if (scope === 'me') targetIds = [currentUser.id];
+      else if (scope === 'team') targetIds = visibleUserIds(currentUser, users);
+      else targetIds = [scope];
+      var inRange = function (iso) { return iso && iso.slice(0, 10) >= fromISO && iso.slice(0, 10) <= dateISO; };
+      var evs = events.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && inRange(e.event_at); });
+      var delivered = evs.filter(function (e) { return e.status === 'delivered'; });
+      var failed = evs.filter(function (e) { return e.status === 'failed' || e.status === 'rejected'; });
+      var rescheduled = evs.filter(function (e) { return e.status === 'rescheduled'; });
+      var returned = evs.filter(function (e) { return e.status === 'returned'; });
+      var codCollected = 0; delivered.forEach(function (e) { codCollected += num(e.cod_collected); });
+      var myTrips = trips.filter(function (t) { return targetIds.indexOf(t.user_id) !== -1 && inRange(t.started_at); });
+      var km = 0; myTrips.forEach(function (t) { km += num(t.distance_km); });
+      var myExpenses = expenses.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && e.expense_date >= fromISO && e.expense_date <= dateISO; });
+      var otherExp = 0, handovers = 0;
+      myExpenses.forEach(function (e) {
+        if (e.category === 'handover') handovers += num(e.amount);
+        else if (OTHER_CATS.indexOf(e.category) !== -1) otherExp += num(e.amount);
+        // مصاريف الصيانة مش بتتخصم مباشرة — بتتخصم لكل كم (طريقة الفترة)
+      });
+      // أجر: من الطرد نفسه، ولو صفر من إعدادات صاحبه
+      var gross = 0, feeMissing = 0;
+      delivered.forEach(function (e) {
+        var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; });
+        var fee = p ? num(p.fee) : 0;
+        if (fee > 0) gross += fee; else feeMissing++;
+      });
+      // تكاليف المركبة: بنحسبها لصاحب التقرير (أنا) — لو النطاق فريق، بنجمع لكل واحد بإعداداته
+      var costPromises = targetIds.map(function (uid) {
+        return getVehicleSettings(uid).then(function (v) {
+          var learned = learnedKmL(fuelLogs.filter(function (f) { return f.user_id === uid; }));
+          if (learned) v = Object.assign({}, v, { km_per_litre: learned.kml });
+          var uTrips = myTrips.filter(function (t) { return t.user_id === uid; });
+          var uKm = 0; uTrips.forEach(function (t) { uKm += num(t.distance_km); });
+          var uExp = myExpenses.filter(function (e) { return e.user_id === uid; });
+          var maint = maintenancePerKm(uExp, trips.filter(function (t) { return t.user_id === uid; }), 30);
+          var uOther = 0; uExp.forEach(function (e) { if (OTHER_CATS.indexOf(e.category) !== -1) uOther += num(e.amount); });
+          return costBreakdown(v, uKm, maint.perKm, uOther, days);
+        });
+      });
+      Promise.all(costPromises).then(function (costs) {
+        var fuel = 0, maint = 0, depr = 0, other = 0;
+        costs.forEach(function (c) { fuel += c.fuel; maint += c.maint; depr += c.depr; other += c.other; });
+        var net = gross - fuel - maint - depr - other;
+        var codToRemit = codCollected - handovers;
+        var visible = visibleParcels(currentUser, users, parcels);
+        var missing = visible.filter(function (p) { return (p.status === 'pending' || p.status === 'assigned') && parcelDay(p) <= dateISO; });
+        var received = visible.filter(function (p) { return parcelDay(p) === dateISO; });
+        var label = niceDate(dateISO);
+        var html = '<div class="card"><h3>تقرير يومي — ' + label + '</h3>' +
+          '<div class="stat-grid">' +
+          '<div class="stat"><div class="num">' + fmtInt(received.length) + '</div><div class="lbl">استلمت شحنة</div></div>' +
+          '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلم ✓</div></div>' +
+          '<div class="stat red"><div class="num">' + fmtInt(failed.length) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
+          '<div class="stat amber"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجل لبكرة</div></div>' +
+          '</div>' +
+          '<div class="kv"><span>رجّع للشركة</span><b>' + fmtInt(returned.length) + ' طرد</b></div>' +
+          '<div class="kv"><span>لسه مخلصش (باقي)</span><b>' + fmtInt(missing.length) + ' طرد</b></div>' +
+          '<div style="text-align:center;margin:8px 0"><div class="muted">صافي مكسبك</div><div class="money ' + (net >= 0 ? 'pos' : 'neg') + '">' + fmtInt(net) + ' <small>جنيه</small></div></div>' +
+          '<table class="report">' +
+          '<tr><td>إجمالي الأجر (' + delivered.length + ' طرد متسلم)</td><td class="num">' + fmt(gross) + '</td></tr>' +
+          '<tr><td>بنزين (' + fmt(km) + ' كم)</td><td class="num">− ' + fmt(fuel) + '</td></tr>' +
+          '<tr><td>صيانة (لكل كم — طريقة الفترة)</td><td class="num">− ' + fmt(maint) + '</td></tr>' +
+          '<tr><td>إهلاك (الاهلاك) — سطر لوحده</td><td class="num">− ' + fmt(depr) + '</td></tr>' +
+          '<tr><td>مصاريف مشوار (كارتة / ركنة / تليفون / غيره)</td><td class="num">− ' + fmt(other) + '</td></tr>' +
+          '<tr class="total"><td>الصافي</td><td class="num">' + fmt(net) + '</td></tr>' +
+          '</table>' +
+          (feeMissing ? '<p class="note">⚠️ فيه ' + feeMissing + ' طرد متسلم من غير أجر متسجل — حدد أجر الطرد في «مركبتي والتكاليف» أو في الطرد نفسه، عشان الصافي يبقى صح.</p>' : '') +
+          (km === 0 ? '<p class="note">⚠️ مفيش كيلومترات متسجلة في الفترة دي — البنزين والصيانة والإهلاك محسوبة على صفر كم. سجّل مشوار من «مشوار جديد».</p>' : '') +
+          '<h3>التحصيل (COD)</h3>' +
+          '<div class="kv"><span>اتحصّل من العملاء</span><b>' + fmt(codCollected) + ' جنيه</b></div>' +
+          '<div class="kv"><span>اتسلّم للي فوقك (تسليم فلوس)</span><b>' + fmt(handovers) + ' جنيه</b></div>' +
+          '<div class="kv"><span><b>المفروض يورّد (لسه معاك)</b></span><b>' + fmt(codToRemit) + ' جنيه</b></div>' +
+          '<h3>الناقص</h3>' +
+          '<p>لسه متسلمش: <b>' + missing.length + ' طرد</b> (مستلم أو متوزع ولسه مخلصش). ' + (missing.length ? 'راجع قايمة «شحنات اليوم».' : 'مفيش ناقص — كل الطرود مخلصة. 🎉') + '</p>' +
+          '</div>';
+        lastReportText = 'تقرير يومي ' + label + '\nاستلمت: ' + received.length + ' شحنة\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + failed.length + '\nاتأجل لبكرة: ' + rescheduled.length + '\nرجع للشركة: ' + returned.length + '\nباقي: ' + missing.length + '\nالصافي: ' + fmt(net) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه — المفروض يورّد: ' + fmt(codToRemit) + ' جنيه';
+        lastReportRows = [['تقرير يومي', label, 'استلمت', received.length], ['تقرير يومي', label, 'اتسلم', delivered.length], ['تقرير يومي', label, 'مرفوضة', failed.length], ['تقرير يومي', label, 'اتأجل', rescheduled.length], ['تقرير يومي', label, 'رجع للشركة', returned.length], ['تقرير يومي', label, 'الصافي (جنيه)', Math.round(net)], ['تقرير يومي', label, 'اتحصّل (جنيه)', Math.round(codCollected)], ['تقرير يومي', label, 'المفروض يورّد (جنيه)', Math.round(codToRemit)]];
+        if (token !== reportRunToken) return; // تشغيل أحدث بدأ — متكتبش فوقه
+        $('#report-output').innerHTML = html;
+
+        // لكل مندوب تحتك: المفروض يجيب كام
+        var teamIds = visibleUserIds(currentUser, users).filter(function (id) { return id !== currentUser.id; });
+        if (!teamIds.length || currentUser.role === 'courier') {
+          $('#report-per-courier').innerHTML = '<p class="muted">مفيش مناديب تحتك — انت بتشوف حسابك بس.</p>';
+          return;
+        }
+        var rows = teamIds.map(function (uid) {
+          var u = null; users.forEach(function (x) { if (x.id === uid) u = x; });
+          if (!u) return '';
+          var uDel = events.filter(function (e) { return e.user_id === uid && e.status === 'delivered' && inRange(e.event_at); });
+          var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
+          var uHand = 0; myExpenses.forEach(function (e) { if (e.user_id === uid && e.category === 'handover') uHand += num(e.amount); });
+          var uGross = 0; uDel.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); uGross += p ? num(p.fee) : 0; });
+          return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد • أجره ' + fmt(uGross) + ' جنيه</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
+        }).join('');
+        $('#report-per-courier').innerHTML = rows || '<p class="muted">مفيش بيانات لمناديب تحتك في الفترة دي.</p>';
+      });
+    });
+  }
+
+  /* ---------- حساب تكاليف مشترك للتقارير (بنزين + صيانة + إهلاك) ---------- */
+  function computeCostsFor(targetIds, trips, expenses, fuelLogs, days) {
+    var promises = targetIds.map(function (uid) {
+      return getVehicleSettings(uid).then(function (v) {
+        var learned = learnedKmL(fuelLogs.filter(function (f) { return f.user_id === uid; }));
+        if (learned) v = Object.assign({}, v, { km_per_litre: learned.kml });
+        var uTrips = trips.filter(function (t) { return t.user_id === uid; });
+        var uKm = 0; uTrips.forEach(function (t) { uKm += num(t.distance_km); });
+        var uExp = expenses.filter(function (e) { return e.user_id === uid; });
+        var maint = maintenancePerKm(uExp, trips.filter(function (t) { return t.user_id === uid; }), 30);
+        var uOther = 0; uExp.forEach(function (e) { if (OTHER_CATS.indexOf(e.category) !== -1) uOther += num(e.amount); });
+        return costBreakdown(v, uKm, maint.perKm, uOther, days);
+      });
+    });
+    return Promise.all(promises).then(function (costs) {
+      var out = { fuel: 0, maint: 0, depr: 0, other: 0, km: 0 };
+      costs.forEach(function (c) { out.fuel += c.fuel; out.maint += c.maint; out.depr += c.depr; out.other += c.other; out.km += c.km; });
+      return out;
+    });
+  }
+  function perCourierMoney(users, events, parcels, expenses, fromISO, toISO) {
+    return users.map(function (u) {
+      var uDel = events.filter(function (e) { return e.user_id === u.id && e.status === 'delivered' && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO; });
+      var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
+      var uHand = 0; expenses.forEach(function (e) { if (e.user_id === u.id && e.category === 'handover' && e.expense_date >= fromISO && e.expense_date <= toISO) uHand += num(e.amount); });
+      var uGross = 0; uDel.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); uGross += p ? num(p.fee) : 0; });
+      return { user: u, delivered: uDel.length, cod: uCod, handed: uHand, gross: uGross, toRemit: uCod - uHand };
+    });
+  }
+
+  /* ---------- تقرير شهري ---------- */
+  function runMonthlyReport(token) {
+    if (!currentUser) return;
+    var month = $('#report-month').value || todayISO().slice(0, 7);
+    var fromISO = month + '-01';
+    var d = new Date(month + '-01T00:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0);
+    var toISO = dateStr(d);
+    var scope = $('#report-scope').value || 'me';
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses'), dbGetAll('fuel')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2], trips = all[3], expenses = all[4], fuelLogs = all[5];
+      var targetIds = scope === 'me' ? [currentUser.id] : scope === 'team' ? visibleUserIds(currentUser, users) : [scope];
+      var inRange = function (iso) { return iso && iso.slice(0, 10) >= fromISO && iso.slice(0, 10) <= toISO; };
+      var evs = events.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && inRange(e.event_at); });
+      var delivered = evs.filter(function (e) { return e.status === 'delivered'; });
+      var rejected = evs.filter(function (e) { return e.status === 'rejected' || e.status === 'failed'; });
+      var rescheduled = evs.filter(function (e) { return e.status === 'rescheduled'; });
+      var returned = evs.filter(function (e) { return e.status === 'returned'; });
+      var visible = visibleParcels(currentUser, users, parcels);
+      var received = visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; });
+      var codCollected = 0; delivered.forEach(function (e) { codCollected += num(e.cod_collected); });
+      var gross = 0; delivered.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); gross += p ? num(p.fee) : 0; });
+      var myTrips = trips.filter(function (t) { return targetIds.indexOf(t.user_id) !== -1 && inRange(t.started_at); });
+      var myExpenses = expenses.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && e.expense_date >= fromISO && e.expense_date <= toISO; });
+      computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, 30).then(function (costs) {
+        var net = gross - costs.fuel - costs.maint - costs.depr - costs.other;
+        var handovers = 0; myExpenses.forEach(function (e) { if (e.category === 'handover') handovers += num(e.amount); });
+        var perCourier = perCourierMoney(users.filter(function (u) { return targetIds.indexOf(u.id) !== -1; }), events, parcels, expenses, fromISO, toISO);
+        var monthName = new Date(month + '-01T00:00:00').toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
+        var html = '<div class="card"><h3>🗓️ تقرير شهري — ' + monthName + '</h3>' +
+          '<div class="stat-grid">' +
+          '<div class="stat"><div class="num">' + fmtInt(received.length) + '</div><div class="lbl">استلمت شحنة</div></div>' +
+          '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلم ✓</div></div>' +
+          '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
+          '<div class="stat amber"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجل</div></div>' +
+          '</div>' +
+          '<div style="text-align:center;margin:8px 0"><div class="muted">صافي مكسب الشهر</div><div class="money ' + (net >= 0 ? 'pos' : 'neg') + '">' + fmtInt(net) + ' <small>جنيه</small></div></div>' +
+          '<table class="report">' +
+          '<tr><td>إجمالي الأجر (' + delivered.length + ' طرد)</td><td class="num">' + fmt(gross) + '</td></tr>' +
+          '<tr><td>بنزين (' + fmt(costs.km) + ' كم)</td><td class="num">− ' + fmt(costs.fuel) + '</td></tr>' +
+          '<tr><td>صيانة</td><td class="num">− ' + fmt(costs.maint) + '</td></tr>' +
+          '<tr><td>إهلاك</td><td class="num">− ' + fmt(costs.depr) + '</td></tr>' +
+          '<tr><td>مصاريف مشوار</td><td class="num">− ' + fmt(costs.other) + '</td></tr>' +
+          '<tr class="total"><td>الصافي</td><td class="num">' + fmt(net) + '</td></tr>' +
+          '</table>' +
+          '<div class="kv"><span>اتحصّل من العملاء</span><b>' + fmt(codCollected) + ' جنيه</b></div>' +
+          '<div class="kv"><span>اتسلّم للي فوقك</span><b>' + fmt(handovers) + ' جنيه</b></div>' +
+          '<div class="kv"><span><b>المفروض يورّد</b></span><b>' + fmt(codCollected - handovers) + ' جنيه</b></div>' +
+          '<h3>لكل مندوب في الشهر</h3>' +
+          (perCourier.map(function (r) {
+            return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + ' — سلّم ' + r.delivered + ' طرد • أجره ' + fmt(r.gross) + ' جنيه</span><b>يجيب: ' + fmt(r.toRemit) + ' جنيه</b></div>';
+          }).join('') || '<p class="muted">مفيش بيانات.</p>') +
+          '</div>';
+        lastReportText = 'تقرير شهري ' + monthName + '\nاستلمت: ' + received.length + '\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + rejected.length + '\nاتأجل: ' + rescheduled.length + '\nرجع: ' + returned.length + '\nالصافي: ' + fmt(net) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه';
+        lastReportRows = [['تقرير شهري', monthName, 'استلمت', received.length], ['تقرير شهري', monthName, 'اتسلم', delivered.length], ['تقرير شهري', monthName, 'مرفوضة', rejected.length], ['تقرير شهري', monthName, 'الصافي (جنيه)', Math.round(net)], ['تقرير شهري', monthName, 'اتحصّل (جنيه)', Math.round(codCollected)]];
+        if (token !== reportRunToken) return;
+        $('#report-output').innerHTML = html;
+        renderPerCourierBlock(users, events, parcels, expenses, fromISO, toISO);
+      });
+    });
+  }
+
+  /* ---------- تقرير المرفوضات ---------- */
+  function runRejectedReport(token) {
+    if (!currentUser) return;
+    var dateISO = $('#report-date').value || todayISO();
+    var month = dateISO.slice(0, 7);
+    var fromISO = month + '-01';
+    var d = new Date(month + '-01T00:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0);
+    var toISO = dateStr(d);
+    var scope = $('#report-scope').value || 'me';
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2];
+      var targetIds = scope === 'me' ? [currentUser.id] : scope === 'team' ? visibleUserIds(currentUser, users) : [scope];
+      var visible = visibleParcels(currentUser, users, parcels);
+      var rejected = visible.filter(function (p) { return (p.status === 'rejected' || p.status === 'failed') && parcelDay(p) >= fromISO && parcelDay(p) <= toISO; });
+      var byReason = {};
+      rejected.forEach(function (p) {
+        var k = p.rejection_reason || p.failure_reason || 'other';
+        byReason[k] = (byReason[k] || 0) + 1;
+      });
+      var monthName = new Date(month + '-01T00:00:00').toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
+      var html = '<div class="card"><h3>❌ تقرير المرفوضات — ' + monthName + '</h3>' +
+        '<div class="stat-grid"><div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">طرد مرفوض</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; }).length) + '</div><div class="lbl">إجمالي شحنات الشهر</div></div></div>' +
+        '<h3>الأسباب</h3>' +
+        (Object.keys(byReason).map(function (k) {
+          return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' طرد</b></div>';
+        }).join('') || '<p class="muted">مفيش مرفوضات في الشهر ده. 🎉</p>') +
+        '<h3>الطرود المرفوضة وسبب كل واحدة</h3>' +
+        (rejected.map(function (p) {
+          var who = '';
+          if (p.assigned_to) { var u = null; users.forEach(function (x) { if (x.id === p.assigned_to) u = x; }); if (u) who = ' • مع: ' + esc(u.display_name); }
+          return '<div class="kv"><span>📦 ' + esc(p.recipient_name) + ' — ' + esc(p.district || '') + who + '<br><small>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + ' • ' + niceDate(parcelDay(p)) + '</small></span><b>' + fmtInt(p.cod_amount) + ' جنيه</b></div>';
+        }).join('') || '<p class="muted">مفيش مرفوضات.</p>') +
+        '</div>';
+      lastReportText = 'تقرير المرفوضات ' + monthName + ' — ' + rejected.length + ' طرد\n' + rejected.map(function (p) { return p.recipient_name + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom); }).join('\n');
+      lastReportRows = rejected.map(function (p) { return ['تقرير المرفوضات', monthName, p.recipient_name, rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom), p.cod_amount]; });
+      if (token !== reportRunToken) return;
+      $('#report-output').innerHTML = html;
+      $('#report-per-courier').innerHTML = '<p class="muted">تقرير المرفوضات بس — شوف التقرير اليومي أو الشهري لحساب المناديب.</p>';
+    });
+  }
+
+  /* ---------- تقرير الفلوس ---------- */
+  function runMoneyReport(token) {
+    if (!currentUser) return;
+    var dateISO = $('#report-date').value || todayISO();
+    var scope = $('#report-scope').value || 'me';
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses'), dbGetAll('fuel')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2], trips = all[3], expenses = all[4], fuelLogs = all[5];
+      var targetIds = scope === 'me' ? [currentUser.id] : scope === 'team' ? visibleUserIds(currentUser, users) : [scope];
+      var visible = visibleParcels(currentUser, users, parcels);
+      function moneyFor(fromISO, toISO, label) {
+        var evs = events.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO; });
+        var delivered = evs.filter(function (e) { return e.status === 'delivered'; });
+        var received = visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; });
+        var toCollect = 0; received.forEach(function (p) { toCollect += num(p.cod_amount); });
+        var collected = 0; delivered.forEach(function (e) { collected += num(e.cod_collected); });
+        var gross = 0, feePer = 0;
+        delivered.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); gross += p ? num(p.fee) : 0; });
+        if (delivered.length) feePer = gross / delivered.length;
+        var myTrips = trips.filter(function (t) { return targetIds.indexOf(t.user_id) !== -1 && (t.started_at || '').slice(0, 10) >= fromISO && (t.started_at || '').slice(0, 10) <= toISO; });
+        var myExpenses = expenses.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && e.expense_date >= fromISO && e.expense_date <= toISO; });
+        var handovers = 0; myExpenses.forEach(function (e) { if (e.category === 'handover') handovers += num(e.amount); });
+        var days = Math.max(1, Math.round((new Date(toISO) - new Date(fromISO)) / 86400000) + 1);
+        return computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, days).then(function (costs) {
+          var net = gross - costs.fuel - costs.maint - costs.depr - costs.other;
+          return { label: label, received: received.length, toCollect: toCollect, collected: collected, toRemit: collected - handovers, delivered: delivered.length, feePer: feePer, gross: gross, costs: costs, net: net };
+        });
+      }
+      var month = dateISO.slice(0, 7);
+      var md = new Date(month + '-01T00:00:00'); md.setMonth(md.getMonth() + 1); md.setDate(0);
+      var monthTo = dateStr(md);
+      Promise.all([moneyFor(dateISO, dateISO, 'اليوم ' + niceDate(dateISO)), moneyFor(month + '-01', monthTo, 'الشهر')]).then(function (parts) {
+        function moneyCard(m) {
+          return '<div class="card"><h3>💵 ' + m.label + '</h3>' +
+            '<div class="stat-grid">' +
+            '<div class="stat"><div class="num">' + fmtInt(m.received) + '</div><div class="lbl">أوردر مستلم</div></div>' +
+            '<div class="stat green"><div class="num">' + fmtInt(m.delivered) + '</div><div class="lbl">أوردر اتسلم</div></div>' +
+            '<div class="stat"><div class="num">' + fmtInt(m.toCollect) + '</div><div class="lbl">جنيه المفروض تتلم</div></div>' +
+            '<div class="stat"><div class="num">' + fmtInt(m.collected) + '</div><div class="lbl">جنيه اتلمت فعلًا</div></div>' +
+            '</div>' +
+            '<div class="kv"><span>إجمالي المفروض يستلمه من العملاء</span><b>' + fmt(m.toCollect) + ' جنيه</b></div>' +
+            '<div class="kv"><span>أجرك على الأوردر الواحد (متوسط)</span><b>' + fmt(m.feePer) + ' جنيه</b></div>' +
+            '<div class="kv"><span>إجمالي أجرك (' + m.delivered + ' أوردر)</span><b>' + fmt(m.gross) + ' جنيه</b></div>' +
+            '<div class="kv"><span>بنزين (' + fmt(m.costs.km) + ' كم)</span><b>− ' + fmt(m.costs.fuel) + ' جنيه</b></div>' +
+            '<div class="kv"><span>صيانة</span><b>− ' + fmt(m.costs.maint) + ' جنيه</b></div>' +
+            '<div class="kv"><span>إهلاك</span><b>− ' + fmt(m.costs.depr) + ' جنيه</b></div>' +
+            '<div class="kv"><span>مصاريف مشوار</span><b>− ' + fmt(m.costs.other) + ' جنيه</b></div>' +
+            '<div class="kv"><span><b>صافي فلوسك</b></span><b>' + fmt(m.net) + ' جنيه</b></div>' +
+            '<div class="kv"><span>لسه معاك تورّد</span><b>' + fmt(m.toRemit) + ' جنيه</b></div></div>';
+        }
+        var html = moneyCard(parts[0]) + moneyCard(parts[1]);
+        lastReportText = parts.map(function (m) { return m.label + ': استلم ' + m.received + ' أوردر بإجمالي ' + fmt(m.toCollect) + ' جنيه — أجرك ' + fmt(m.feePer) + ' جنيه/أوردر — إجمالي أجرك ' + fmt(m.gross) + ' جنيه — الصافي ' + fmt(m.net) + ' جنيه'; }).join('\n');
+        lastReportRows = parts.map(function (m) { return ['تقرير الفلوس', m.label, m.received, m.delivered, Math.round(m.toCollect), Math.round(m.collected), Math.round(m.gross), Math.round(m.net)]; });
+        if (token !== reportRunToken) return;
+        $('#report-output').innerHTML = html;
+        renderPerCourierBlock(users, events, parcels, expenses, dateISO, dateISO);
+      });
+    });
+  }
+
+  /* بلوك "اللي المفروض يجيبوا لك فلوس" — مشترك بين التقارير */
+  function renderPerCourierBlock(users, events, parcels, expenses, fromISO, toISO) {
+    var teamIds = visibleUserIds(currentUser, users).filter(function (id) { return id !== currentUser.id; });
+    if (!teamIds.length || currentUser.role === 'courier') {
+      $('#report-per-courier').innerHTML = '<p class="muted">مفيش مناديب تحتك — انت بتشوف حسابك بس.</p>';
+      return;
+    }
+    var rows = teamIds.map(function (uid) {
+      var u = null; users.forEach(function (x) { if (x.id === uid) u = x; });
+      if (!u) return '';
+      var uDel = events.filter(function (e) { return e.user_id === uid && e.status === 'delivered' && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO; });
+      var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
+      var uHand = 0; expenses.forEach(function (e) { if (e.user_id === uid && e.category === 'handover' && e.expense_date >= fromISO && e.expense_date <= toISO) uHand += num(e.amount); });
+      var uGross = 0; uDel.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); uGross += p ? num(p.fee) : 0; });
+      return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد • أجره ' + fmt(uGross) + ' جنيه</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
+    }).join('');
+    $('#report-per-courier').innerHTML = rows || '<p class="muted">مفيش بيانات لمناديب تحتك في الفترة دي.</p>';
+  }
+
+  /* ============================================================
+     الإعدادات
+     ============================================================ */
+  /* ---------- تعديل الواجهة (الأدمن الرئيسي بس) ---------- */
+  function renderEditUi() {
+    if (!currentUser) return;
+    if (currentUser.role !== 'main_admin') {
+      $('#edit-ui-form').innerHTML = '<p class="note bad">الصفحة دي للأدمن الرئيسي بس.</p>';
+      return;
+    }
+    var fields = [
+      ['app_name', 'اسم التطبيق'], ['tagline', 'الجملة اللي تحت الاسم'],
+      ['shipments_label', 'زرار شحنات اليوم (الرئيسية)'], ['shipments_title', 'عنوان شاشة شحنات اليوم'],
+      ['pending_label', 'زرار الحاجات المعلّقة'], ['pending_title', 'عنوان شاشة المعلّق'],
+      ['reports_label', 'زرار التقارير'], ['reports_title', 'عنوان شاشة التقارير'],
+      ['costs_label', 'زرار تكاليفي'],
+      ['daily_title', 'عنوان التقرير اليومي'], ['monthly_title', 'عنوان التقرير الشهري'],
+      ['rejected_title', 'عنوان تقرير المرفوضات'], ['money_title', 'عنوان تقرير الفلوس'],
+      ['rejection_other_label', 'زرار "غير ذلك" (سبب الرفض)']
+    ];
+    var html = fields.map(function (f) {
+      return '<div><label for="ui-' + f[0] + '">' + f[1] + '</label>' +
+        '<input type="text" id="ui-' + f[0] + '" name="' + f[0] + '" value="' + esc(uiText[f[0]] || '') + '"></div>';
+    }).join('');
+    html += '<h3>أسباب الرفض الخمسة (بالظبط — متزودش ولا تنقّص)</h3>';
+    html += (uiText.rejection_reasons || []).map(function (r, i) {
+      return '<div><label for="ui-reason-' + i + '">السبب ' + (i + 1) + ' ' + esc(r.icon || '') + '</label>' +
+        '<input type="text" id="ui-reason-' + i + '" name="reason-' + i + '" data-reason-key="' + esc(r.key) + '" value="' + esc(r.label) + '"></div>';
+    }).join('');
+    html += '<p id="edit-ui-msg2" class="form-msg" role="status" aria-live="polite"></p>' +
+      '<button type="submit" class="btn btn-block">💾 احفظ كتابات الواجهة</button>';
+    var form = $('#edit-ui-form');
+    form.innerHTML = html;
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      fields.forEach(function (f) {
+        var el = $('#ui-' + f[0]);
+        if (el && el.value.trim()) uiText[f[0]] = el.value.trim();
+      });
+      (uiText.rejection_reasons || []).forEach(function (r, i) {
+        var el = $('#ui-reason-' + i);
+        if (el && el.value.trim()) r.label = el.value.trim();
+      });
+      saveUiText().then(function () {
+        var m = $('#edit-ui-msg'); if (m) { m.textContent = '✅ اتحفظت واتطبقت فورًا — افتح الرئيسية وهتلاقي الكتابات الجديدة.'; m.className = 'form-msg ok'; }
+      });
+    };
+  }
+
+  function renderSettings() {
+    if (!currentUser) return;
+    var editCard = $('#edit-ui-card'); if (editCard) editCard.hidden = currentUser.role !== 'main_admin';
+    dbGetAll('users').then(function (users) {
+      var countLine = '';
+      if (currentUser.role === 'main_admin') {
+        countLine = '<div class="kv"><span>عدد المستخدمين الكلي (الكل ظاهر لك)</span><b>' + users.length + ' مستخدم</b></div>';
+      } else if (currentUser.role === 'sub_admin') {
+        countLine = '<div class="kv"><span>المستخدمين اللي تحتك</span><b>' + visibleUserIds(currentUser, users).length + ' مستخدم</b></div>';
+      }
+      $('#account-info').innerHTML =
+        '<div class="kv"><span>الاسم</span><span>' + esc(currentUser.display_name) + '</span></div>' +
+        '<div class="kv"><span>اسم المستخدم</span><b>@' + esc(currentUser.username) + '</b></div>' +
+        '<div class="kv"><span>الدور</span><span>' + ROLE_LABEL[currentUser.role] + '</span></div>' +
+        '<div class="kv"><span>المركبة</span><span>' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</span></div>' +
+        countLine;
+    });
+    dbGetAll('outbox').then(function (items) {
+      $('#sync-card').innerHTML =
+        '<h3>المزامنة السحابية (Supabase)</h3>' +
+        (supabaseConfigured()
+          ? '<p class="note ok">✅ Supabase متوصّل — المزامنة شغالة لما النت يرجع.</p>'
+          : '<p class="note">⚠️ <b>وضع محلي فقط:</b> Supabase مش متوصّل لسه — البيانات على موبايلك بس، ونفس الحساب على موبايل تاني مش هيشوف نفس البيانات لحد ما توصّله. الطريقة في README (مشروع مجاني + schema.sql + حط الـ URL والـ key في config.js).</p>') +
+        '<p>بانتظار المزامنة: <b>' + items.length + ' سجل</b> • الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>' +
+        '<button type="button" class="btn btn-block" id="sync-now-btn">🔄 زامن دلوقتي</button>';
+      var b = $('#sync-now-btn');
+      if (b) b.addEventListener('click', function () { syncOutbox().then(function () { renderSettings(); }); });
+    });
+  }
+
+  function exportCSV() {
+    Promise.all([dbGetAll('parcels'), dbGetAll('events'), dbGetAll('expenses'), dbGetAll('fuel'), dbGetAll('trips')]).then(function (all) {
+      var parcels = all[0], events = all[1], expenses = all[2], fuel = all[3], trips = all[4];
+      var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+      var lines = ['نوع,التاريخ,البيان,المبلغ,الحالة'];
+      parcels.forEach(function (p) { lines.push(['طرد', (p.created_at || '').slice(0, 10), p.recipient_name + ' - ' + p.district, p.cod_amount, STATUS_LABEL[p.status] || p.status].map(q).join(',')); });
+      events.forEach(function (e) { lines.push(['حدث', (e.event_at || '').slice(0, 10), e.status, e.cod_collected, ''].map(q).join(',')); });
+      expenses.forEach(function (e) { lines.push(['مصروف', e.expense_date, CAT_LABEL[e.category] || e.category, e.amount, ''].map(q).join(',')); });
+      fuel.forEach(function (f) { lines.push(['بنزين', (f.logged_at || '').slice(0, 10), f.litres + ' لتر', f.amount, ''].map(q).join(',')); });
+      trips.forEach(function (t) { lines.push(['مشوار', (t.started_at || '').slice(0, 10), t.distance_km + ' كم (' + t.distance_source + ')', '', ''].map(q).join(',')); });
+      var blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'delivery-' + todayISO() + '.csv'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    });
+  }
+
+  /* ============================================================
+     ترتيب الطريق + روابط جوجل مابس
+     ============================================================ */
+  function orderRoute() {
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0];
+      var list = visibleParcels(currentUser, users, all[1]).filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      if (!list.length) { alert('مفيش طرود جاهزة للترتيب.'); return; }
+      // أقرب جار: لو فيه إحداثيات، رتّب من أقرب نقطة للتانية؛ لو مفيش، رتّب بالمنطقة.
+      var withCoords = list.filter(function (p) { return p.lat != null && p.lng != null; });
+      var ordered;
+      if (withCoords.length >= 2) {
+        ordered = []; var cur = withCoords[0]; ordered.push(cur);
+        var rest = withCoords.slice(1);
+        while (rest.length) {
+          var best = null, bestD = Infinity, bestI = -1;
+          rest.forEach(function (p, i) { var d = haversineKm(cur, p); if (d < bestD) { bestD = d; best = p; bestI = i; } });
+          ordered.push(best); rest.splice(bestI, 1); cur = best;
+        }
+        ordered = ordered.concat(list.filter(function (p) { return p.lat == null || p.lng == null; }));
+      } else {
+        ordered = list.slice().sort(function (a, b) { return String(a.district || '').localeCompare(String(b.district || ''), 'ar'); });
+      }
+      // احفظ الترتيب كوقت إنشاء معدل (عشان القايمة تعرضه بالترتيب ده)
+      var chain = Promise.resolve();
+      ordered.forEach(function (p, i) {
+        chain = chain.then(function () {
+          var copy = Object.assign({}, p);
+          copy._route_order = i;
+          return dbPut('parcels', copy);
+        });
+      });
+      chain.then(function () {
+        alert('اترتّب ' + ordered.length + ' طرد بالدور ✅ — ' + (withCoords.length >= 2 ? 'بأقرب جار من الإحداثيات.' : 'بالمنطقة (مفيش إحداثيات كفاية لأقرب جار).'));
+        renderParcels();
+      });
+    });
+  }
+  function openAllInMaps() {
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var list = visibleParcels(currentUser, all[0], all[1]).filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; }).slice(0, 10);
+      if (!list.length) { alert('مفيش طرود جاهزة.'); return; }
+      // جوجل مابس بيقبل لحد 10 نقاط في رابط الاتجاهات — بنفتح أول 10
+      var origin = 'موقعي الحالي';
+      var dest = list[list.length - 1].address + ' ' + (list[list.length - 1].district || '');
+      var waypoints = list.slice(0, -1).map(function (p) { return p.address + ' ' + (p.district || ''); }).join('|');
+      var url = 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(origin) +
+        '&destination=' + encodeURIComponent(dest) +
+        (waypoints ? '&waypoints=' + encodeURIComponent(waypoints) : '') +
+        '&travelmode=driving';
+      window.open(url, '_blank');
+    });
+  }
+
+  /* ============================================================
+     ربط النماذج والأزرار
+     ============================================================ */
+  function bindForms() {
+    // إعداد أول مرة
+    $('#setup-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#setup-msg');
+      var name = $('#setup-name').value.trim(), username = $('#setup-username').value.trim(), pw = $('#setup-password').value;
+      if (!name || !username || pw.length < 4) { msg.textContent = 'املا الاسم واسم المستخدم، وكلمة السر 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
+      createUserRecord({ name: name, username: username, password: pw, role: 'main_admin', vehicle: $('#setup-vehicle').value }).then(function (u) {
+        setSessionId(u.id); currentUser = u;
+        msg.textContent = '✅ اتعمل حساب الأدمن الرئيسي — أهلاً بيك يا ' + name + '!'; msg.className = 'form-msg ok';
+        showScreen('home');
+      });
+    });
+    $('#demo-seed-btn').addEventListener('click', seedDemo);
+    var ds2 = $('#demo-seed-btn-2'); if (ds2) ds2.addEventListener('click', seedDemo);
+
+    // دخول
+    $('#login-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      doLogin($('#login-username').value, $('#login-password').value, $('#login-msg'));
+    });
+
+    // إضافة طرد
+    $('#parcel-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#parcel-msg');
+      var name = $('#p-name').value.trim(), address = $('#p-address').value.trim();
+      if (!name || !address) { msg.textContent = 'اسم المستلم والعنوان إجباري.'; msg.className = 'form-msg err'; return; }
+      getVehicleSettings(currentUser.id).then(function (v) {
+        var parcel = {
+          id: uid(),
+          awb: $('#p-awb').value.trim(),
+          recipient_name: name,
+          recipient_phone: normalizePhone($('#p-phone').value),
+          address: address,
+          landmark: $('#p-landmark').value.trim(),
+          district: $('#p-district').value.trim(),
+          governorate: $('#p-governorate').value.trim(),
+          lat: $('#p-lat').value ? num($('#p-lat').value) : null,
+          lng: $('#p-lng').value ? num($('#p-lng').value) : null,
+          parcel_value: num($('#p-value').value),
+          cod_amount: num($('#p-cod').value),
+          fee: $('#p-fee').value ? num($('#p-fee').value) : num(v.fee_per_parcel),
+          status: 'pending', failure_reason: '', rejection_reason: '', rejection_custom: '',
+          delivery_date: $('#p-date').value || shipmentsDate || todayISO(),
+          assigned_to: null, handed_to: null,
+          created_by: currentUser.id,
+          created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+        };
+        return saveRecord('parcels', parcel).then(function () {
+          msg.textContent = '✅ الطرد اتسجل.'; msg.className = 'form-msg ok';
+          e.target.reset();
+          setTimeout(function () { showScreen('parcels'); }, 600);
+        });
+      });
+    });
+
+    // تعليم الطرد
+    $('#pd-delivered').addEventListener('click', function () { markParcel('delivered'); });
+    $('#pd-rejected').addEventListener('click', function () { markParcel('rejected'); });
+    $('#pd-rescheduled').addEventListener('click', function () { markParcel('rescheduled'); });
+    $('#pd-returned').addEventListener('click', function () { markParcel('returned'); });
+
+    // شحنات اليوم: تغيير التاريخ + ترتيب + مابس
+    $('#ship-date').addEventListener('change', function () { shipmentsDate = $('#ship-date').value || todayISO(); renderShipments(); });
+    $('#ship-order-btn').addEventListener('click', orderRoute);
+    $('#ship-maps-btn').addEventListener('click', openAllInMaps);
+
+    // فلترة الطرود
+    $$('#parcels-filter .chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        $$('#parcels-filter .chip').forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+        chip.setAttribute('aria-pressed', 'true');
+        parcelsFilter = chip.dataset.filter;
+        renderParcels();
+      });
+    });
+    $('#order-route-btn').addEventListener('click', orderRoute);
+    $('#maps-all-btn').addEventListener('click', openAllInMaps);
+
+    // مسح باركود
+    $('#scan-start-btn').addEventListener('click', startScan);
+    $('#scan-stop-btn').addEventListener('click', function () { stopScan(); $('#scan-status').textContent = 'الكاميرا وقفت.'; });
+    $('#scan-manual-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var code = $('#scan-manual').value.trim();
+      if (code) handleScannedCode(code);
+    });
+
+    // توزيع
+    $('#assign-btn').addEventListener('click', function () {
+      var toId = $('#assign-to').value;
+      var msg = $('#assign-msg');
+      var chosen = Object.keys(selectedAssign).filter(function (id) { return selectedAssign[id]; });
+      if (!toId) { msg.textContent = 'اختار مندوب الأول.'; msg.className = 'form-msg err'; return; }
+      if (!chosen.length) { msg.textContent = 'علّم على طرد واحد على الأقل.'; msg.className = 'form-msg err'; return; }
+      var chain = Promise.resolve();
+      chosen.forEach(function (pid) {
+        chain = chain.then(function () {
+          return dbGet('parcels', pid).then(function (p) {
+            if (!p) return;
+            p.status = 'assigned'; p.assigned_to = toId; p.handed_to = toId; p.updated_at = new Date().toISOString();
+            return saveRecord('parcels', p).then(function () {
+              return saveRecord('assignments', { id: uid(), parcel_id: pid, from_user_id: currentUser.id, to_user_id: toId, assigned_at: new Date().toISOString() });
+            });
+          });
+        });
+      });
+      chain.then(function () {
+        selectedAssign = {};
+        msg.textContent = '✅ اتسلّم ' + chosen.length + ' طرد للمندوب — وهيتحسب له آخر اليوم.'; msg.className = 'form-msg ok';
+        setTimeout(function () { showScreen('parcels'); }, 700);
+      });
+    });
+
+    // إضافة مستخدم
+    $('#user-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#user-msg');
+      var name = $('#u-name').value.trim(), username = $('#u-username').value.trim(), pw = $('#u-password').value;
+      var role = $('#u-role').value, parent = $('#u-parent').value;
+      if (!name || !username || pw.length < 4) { msg.textContent = 'املا الاسم واسم المستخدم، وكلمة السر 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
+      if (!canCreateRole(currentUser, role)) { msg.textContent = 'مش مسموح لك تعمل الدور ده.'; msg.className = 'form-msg err'; return; }
+      if (role === 'sub_admin' && currentUser.role !== 'main_admin') { msg.textContent = 'الأدمن الفرعي بيعمله الأدمن الرئيسي بس.'; msg.className = 'form-msg err'; return; }
+      dbGetAll('users').then(function (users) {
+        var dup = users.some(function (u) { return u.username.toLowerCase() === username.toLowerCase(); });
+        if (dup) { msg.textContent = 'اسم المستخدم ده موجود أصلًا — اختار واحد تاني.'; msg.className = 'form-msg err'; return; }
+        return createUserRecord({ name: name, username: username, password: pw, role: role, parent_id: parent || currentUser.id, phone: $('#u-phone').value.trim(), vehicle: $('#u-vehicle').value }).then(function () {
+          msg.textContent = '✅ الحساب اتعمل — بعت اسم المستخدم وكلمة السر للمندوب.'; msg.className = 'form-msg ok';
+          e.target.reset();
+          setTimeout(function () { showScreen('users'); }, 700);
+        });
+      });
+    });
+
+    // مشوار
+    $('#trip-start-btn').addEventListener('click', startTrip);
+    $('#trip-end-btn').addEventListener('click', endTrip);
+    $('#trip-odo-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#trip-msg');
+      var odoS = num($('#trip-odo-start').value, null), odoE = num($('#trip-odo-end').value, null), manual = num($('#trip-manual-km').value, null);
+      var km = null, source = 'manual';
+      if (odoS != null && odoE != null && odoE > odoS) { km = odoE - odoS; source = 'odometer'; }
+      else if (manual != null && manual > 0) { km = manual; source = 'manual'; }
+      if (km == null || km <= 0) { msg.textContent = 'اكتب قراءة عداد بداية ونهاية (والنهاية أكبر)، أو مسافة يدوي.'; msg.className = 'form-msg err'; return; }
+      var trip = {
+        id: uid(), user_id: currentUser.id, vehicle_type: currentUser.vehicle_type || 'motorcycle',
+        started_at: new Date().toISOString(), ended_at: new Date().toISOString(),
+        distance_km: Math.round(km * 100) / 100, distance_source: source,
+        odometer_start: odoS, odometer_end: odoE, created_at: new Date().toISOString()
+      };
+      saveRecord('trips', trip).then(function () {
+        msg.textContent = '✅ المشوار اتحفظ: ' + fmt(trip.distance_km) + ' كم (مصدر: ' + (source === 'odometer' ? 'فرق العداد' : 'يدوي') + ').'; msg.className = 'form-msg ok';
+        e.target.reset(); renderTrip();
+      });
+    });
+
+    // بنزين
+    $('#fuel-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#fuel-msg');
+      var litres = num($('#f-litres').value, null), amount = num($('#f-amount').value, null), price = num($('#f-price').value, null);
+      if ((litres == null || litres <= 0) && (amount == null || amount <= 0)) { msg.textContent = 'اكتب اللترات أو المبلغ (أو الاتنين).'; msg.className = 'form-msg err'; return; }
+      if (litres && amount && !price) price = amount / litres;
+      if (amount && price && !litres) litres = amount / price;
+      var rec = {
+        id: uid(), user_id: currentUser.id,
+        litres: litres ? Math.round(litres * 100) / 100 : null,
+        amount: amount ? Math.round(amount) : null,
+        price_per_litre: price || null,
+        odometer_km: $('#f-odometer').value ? num($('#f-odometer').value) : null,
+        fuel_type: $('#f-type').value,
+        logged_at: new Date().toISOString()
+      };
+      saveRecord('fuel', rec).then(function () {
+        msg.textContent = '✅ التعبئة اتسجلت.'; msg.className = 'form-msg ok';
+        e.target.reset(); renderFuel();
+      });
+    });
+
+    // مصروف
+    $$('#expense-cats .cat-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        $$('#expense-cats .cat-btn').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+        btn.setAttribute('aria-pressed', 'true');
+        $('#e-cat').value = btn.dataset.cat;
+      });
+    });
+    $('#expense-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#expense-msg');
+      var amount = num($('#e-amount').value, null);
+      if (amount == null || amount <= 0) { msg.textContent = 'اكتب المبلغ.'; msg.className = 'form-msg err'; return; }
+      var photoInput = $('#e-photo');
+      var file = photoInput && photoInput.files && photoInput.files[0];
+      compressPhoto(file).then(function (photo) {
+        var rec = {
+          id: uid(), user_id: currentUser.id, category: $('#e-cat').value,
+          amount: amount, note: $('#e-note').value.trim(), receipt_photo: photo || '',
+          expense_date: $('#e-date').value || todayISO(), created_at: new Date().toISOString()
+        };
+        return saveRecord('expenses', rec).then(function () {
+          msg.textContent = '✅ المصروف اتسجل.'; msg.className = 'form-msg ok';
+          e.target.reset(); $('#e-date').value = todayISO();
+          $$('#expense-cats .cat-btn').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.cat === 'other')); });
+          $('#e-cat').value = 'other';
+          renderExpenses();
+        });
+      });
+    });
+
+    // مركبة
+    $('#vehicle-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#vehicle-msg');
+      getVehicleSettings(currentUser.id).then(function (v) {
+        v.vehicle_type = $('#v-type').value;
+        v.fuel_type = $('#v-fuel-type').value;
+        v.fuel_price_per_litre = num($('#v-price').value, FUEL_PRICES[$('#v-fuel-type').value]);
+        v.km_per_litre = $('#v-kml').value ? num($('#v-kml').value) : (DEFAULT_KML[v.vehicle_type] || 30);
+        v.fee_per_parcel = num($('#v-fee').value);
+        v.purchase_price = $('#v-purchase').value ? num($('#v-purchase').value) : null;
+        v.resale_value = $('#v-resale').value ? num($('#v-resale').value) : null;
+        v.lifetime_km = $('#v-lifetime').value ? num($('#v-lifetime').value) : null;
+        v.monthly_depreciation = $('#v-monthly-dep').value ? num($('#v-monthly-dep').value) : null;
+        v.updated_at = new Date().toISOString();
+        return saveVehicleSettings(v).then(function () {
+          // حدّث نوع المركبة في حساب المستخدم نفسه
+          return dbGet('users', currentUser.id).then(function (u) {
+            if (u) { u.vehicle_type = v.vehicle_type; currentUser = u; return saveRecord('users', u); }
+          });
+        }).then(function () {
+          msg.textContent = '✅ إعدادات المركبة اتحفظت.'; msg.className = 'form-msg ok';
+          renderVehicle();
+        });
+      });
+    });
+    $('#v-type').addEventListener('change', function () {
+      var vt = $('#v-type').value;
+      var kml = $('#v-kml');
+      if (!kml.value) kml.placeholder = vt === 'car' ? 'عربية صغيرة: 15' : 'موتوسيكل: 30';
+    });
+    $('#v-fuel-type').addEventListener('change', function () {
+      var p = $('#v-price');
+      if (FUEL_PRICES[$('#v-fuel-type').value]) p.value = FUEL_PRICES[$('#v-fuel-type').value];
+    });
+
+    // تقارير: تبويبات (يومي / شهري / مرفوضات / فلوس) + نسخ + CSV
+    $('#report-run-btn').addEventListener('click', runReport);
+    $('#report-date').addEventListener('change', runReport);
+    $('#report-scope').addEventListener('change', runReport);
+    $$('#report-tabs .chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        reportTab = chip.dataset.tab;
+        renderReports();
+      });
+    });
+    $('#report-month').addEventListener('change', runReport);
+    $('#report-copy-btn').addEventListener('click', function () {
+      var text = lastReportText || 'لسه مفيش تقرير معروض — اضغط «اعرض التقرير» الأول.';
+      function done() { alert('✅ التقرير اتنسخ — تقدر تلصقه في واتساب أو أي مكان.'); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { prompt('انسخ التقرير:', text); });
+      } else { prompt('انسخ التقرير:', text); }
+    });
+    $('#report-csv-btn').addEventListener('click', function () {
+      if (!lastReportRows.length) { alert('لسه مفيش تقرير معروض — اضغط «اعرض التقرير» الأول.'); return; }
+      var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+      var lines = ['نوع التقرير,الفترة,البيان,العدد/القيمة,ملاحظة'];
+      lastReportRows.forEach(function (r) { lines.push(r.map(q).join(',')); });
+      var blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'report-' + reportTab + '-' + todayISO() + '.csv'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    });
+
+    // إعدادات
+    $('#sync-status').addEventListener('click', function () { syncOutbox().then(function () { updateSyncBadge(); }); });
+    $('#logout-btn').addEventListener('click', function () {
+      setSessionId(''); currentUser = null; stopScan();
+      showScreen('login');
+    });
+    $('#export-csv-btn').addEventListener('click', exportCSV);
+    $('#reset-demo-btn').addEventListener('click', function () {
+      if (!confirm('هتمسح كل البيانات من الموبايل ده نهائيًا (مستخدمين وطرود ومصاريف) — متأكد؟')) return;
+      dbClearAll().then(function () {
+        setSessionId(''); currentUser = null;
+        alert('اتمسح كل حاجة — هتبدأ من الأول.');
+        showScreen('setup');
+      });
+    });
+  }
+
+  /* ---------- تشغيل التطبيق ---------- */
+  bindForms();
+  boot();
+})();

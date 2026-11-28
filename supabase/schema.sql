@@ -1,0 +1,253 @@
+-- ============================================================
+-- دليفري المندوب — مخطط قاعدة بيانات Supabase (PostgreSQL)
+-- ============================================================
+-- إزاي تستخدم الملف ده:
+--   1) اعمل مشروع مجاني على https://supabase.com
+--   2) افتح SQL Editor في لوحة تحكم المشروع والصق الملف ده ونفّذه
+--   3) انسخ Project URL و anon key من Project Settings ← API
+--      وحطهم في config.js أو في config.local.js
+--
+-- ملاحظات مهمة:
+--   - الأعمدة هنا مطابقة للي بيستخدمه app.js في دالة syncOutbox()
+--     — متضيفش أعمدة من عندك من غير ما تعدّل الكود.
+--   - ⚠️ المصادقة الحقيقية لازم تتنقل لـ Supabase Auth.
+--     عمود password_hash هنا مؤقت للنسخة التجريبية المحلية
+--     (هاش SHA-256 بسيط) ومش أمان إنتاجي — لما تفعّل Supabase
+--     Auth، احذف العمود ده واعتمد على auth.users.
+--   - سياسات RLS اللي تحت بسيطة ومفتوحة للتجربة — TODO: شدّدها
+--     قبل أي استخدام حقيقي، وطبّق شجرة الأدمن (parent_id):
+--     الأدمن الرئيسي يشوف الكل، الأدمن الفرعي يشوف اللي تحته بس،
+--     والمندوب العادي يشوف طروده بس.
+--   - القاعدة معمولة تستوعب لحد 500 مستخدم وأكتر — الفهارس تحت
+--     على parent_id و assigned_to و status عشان القوائم تفضل سريعة.
+-- ============================================================
+
+-- ---------- المستخدمون (شجرة الأدمن) ----------
+-- role: 'main_admin' أو 'sub_admin' أو 'courier'
+-- parent_id: مين اللي أنشأ / اللي فوقه في الشجرة.
+--   الأدمن الرئيسي parent_id = NULL، الأدمن الفرعي parent_id = الأدمن
+--   الرئيسي (أو أدمن فرعي أعلى)، والمندوب العادي parent_id = الأدمن
+--   (رئيسي أو فرعي) اللي بيوزّع عليه.
+create table if not exists users (
+  id uuid primary key default gen_random_uuid(),
+  username text unique not null,
+  display_name text not null,
+  password_hash text,                 -- مؤقت (تجريبي) — يُحذف مع Supabase Auth
+  role text not null default 'courier'
+    check (role in ('main_admin', 'sub_admin', 'courier')),
+  parent_id uuid references users(id) on delete set null,
+  phone text,
+  vehicle_type text default 'motorcycle' check (vehicle_type in ('motorcycle', 'car')),
+  created_at timestamptz not null default now()
+);
+
+-- ---------- الطرود ----------
+-- status: 'pending' (مستلم من الشركة ولسه متوزعش) /
+--         'assigned' (اتسلم لمندوب) /
+--         'delivered' / 'rejected' (مرفوضة — بتفضل معلّقة لحد ما ترجع الشركة) /
+--         'failed' (قديم — للتوافق مع أحداث سابقة) /
+--         'rescheduled' (اتأجل لليوم التالي — delivery_date بيتنقل لبكرة) /
+--         'returned' (رجع للشركة) / 'handed' (اتسلم لمندوب فرعي)
+-- delivery_date: تاريخ الشحنة (شحنات اليوم) — غير created_at اللي هو وقت التسجيل
+-- rejection_reason: مفتاح واحد من أسباب الرفض الخمسة ('refused_customer' /
+--   'damaged' / 'not_available' / 'late' / 'wrong_address' / 'other')
+-- rejection_custom: السبب المكتوب يدويًا لما يختار "غير ذلك"
+-- assigned_to: المندوب الحالي المسؤول عن الطرد (NULL = عند الأدمن الرئيسي)
+-- handed_to: لو الأدمن سلّم الطرد لمندوب فرعي، مين هو (للمراجعة)
+-- cod_amount: المبلغ المفروض تحصيله من العميل (جنيه)
+-- parcel_value: قيمة المنتج نفسه (جنيه)
+-- fee: أجر المندوب عن الطرد ده (جنيه) — بيتحدد من المشغّل، مفيش سعر مخترع
+-- district: المنطقة / الحي (للترتيب بالدور) — الكود البريدي مش مطلوب أبدًا
+-- landmark: علامة مميزة للعنوان (أساسي في مصر)
+create table if not exists parcels (
+  id uuid primary key default gen_random_uuid(),
+  awb text,                            -- رقم الشحنة / الباركود (لو موجود)
+  recipient_name text not null,
+  recipient_phone text,
+  address text not null,
+  landmark text,
+  district text,
+  governorate text,
+  lat numeric,
+  lng numeric,
+  parcel_value numeric not null default 0,
+  cod_amount numeric not null default 0,
+  fee numeric not null default 0,
+  status text not null default 'pending'
+    check (status in ('pending','assigned','delivered','failed','rejected','rescheduled','returned','handed')),
+  failure_reason text,
+  rejection_reason text,               -- مفتاح سبب الرفض (من الخمسة أو 'other')
+  rejection_custom text,                -- السبب اليدوي مع "غير ذلك"
+  delivery_date date,                   -- تاريخ الشحنة (شحنات اليوم)
+  assigned_to uuid references users(id) on delete set null,
+  handed_to uuid references users(id) on delete set null,
+  created_by uuid references users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- ---------- تسليم الطرود بين المستخدمين ----------
+-- كل مرة أدمن يسلّم طرود لمندوب (أو لمندوب فرعي) بتتسجل هنا،
+-- عشان آخر اليوم يتحسب "كل واحد المفروض يجيب كام".
+create table if not exists assignments (
+  id uuid primary key default gen_random_uuid(),
+  parcel_id uuid not null references parcels(id) on delete cascade,
+  from_user_id uuid references users(id) on delete set null,
+  to_user_id uuid not null references users(id) on delete cascade,
+  assigned_at timestamptz not null default now()
+);
+
+-- ---------- أحداث التسليم (سجل كل طرد) ----------
+-- كل تعليم (اتسلم / فشل / اتأجل / رجع) بيتسجل كحدث منفصل،
+-- مع الوقت والـ GPS لحظة الفعل (مش لحظة المزامنة) وصورة إثبات لو فيه.
+-- attempts: رقم المحاولة (1، 2، 3...) — بعد 2-3 محاولات فاشلة الطرد بيرجع
+create table if not exists delivery_events (
+  id uuid primary key default gen_random_uuid(),
+  parcel_id uuid not null references parcels(id) on delete cascade,
+  user_id uuid references users(id) on delete set null,
+  status text not null,                 -- 'delivered' / 'rejected' / 'failed' / 'rescheduled' / 'returned'
+  failure_reason text,
+  rejection_reason text,
+  rejection_custom text,
+  cod_collected numeric default 0,      -- اللي اتحصّل فعلًا (ممكن يختلف عن المتوقع)
+  note text,
+  photo_data text,                      -- صورة إثبات التسليم (base64 مضغوطة) — اختياري
+  lat numeric,
+  lng numeric,
+  event_at timestamptz not null default now(),  -- وقت الفعل نفسه
+  synced_at timestamptz
+);
+
+-- ---------- المصاريف ----------
+-- category: 'oil' / 'tyre' / 'repair' / 'service' (دول صيانة) /
+--           'toll' / 'parking' / 'phone' / 'other' (مصاريف مشوار) /
+--           'handover' (تسليم فلوس تحصيل للي فوقه — بيقلل "المفروض يورّده")
+-- ملحوظة: البنزين مش مصروف عادي هنا — بيتسجل في fuel_logs وبيتحسب
+-- من الكيلومترات (fuel_logs)، عشان ميتخصمش مرتين.
+create table if not exists expenses (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  category text not null,
+  amount numeric not null,
+  note text,
+  receipt_photo text,
+  expense_date date not null default CURRENT_DATE,
+  created_at timestamptz not null default now()
+);
+
+-- ---------- سجلات البنزين (لتعليم كم/لتر الحقيقي) ----------
+-- كل تعبئة: لترات + مبلغ + قراءة العداد. التطبيق بيحسب
+-- كم/لتر الحقيقي = الكيلومترات بين تعبئتين ÷ اللترات.
+create table if not exists fuel_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  litres numeric,
+  amount numeric,
+  price_per_litre numeric,
+  odometer_km numeric,
+  fuel_type text default '92',
+  logged_at timestamptz not null default now()
+);
+
+-- ---------- المشاوير (الرحلات) ----------
+-- distance_source: 'gps' (تتبع GPS والموبايل مفتوح) /
+--                  'odometer' (فرق قراءة العداد) /
+--                  'manual' (إدخال يدوي) / 'planned' (مسافة مخططة)
+-- ملحوظة: الـ PWA مبيقدرش يتتبع GPS في الخلفية بشكل موثوق لما
+-- المتصفح يتقفل أو الموبايل ينام — التتبع شغال والمشوار مفتوح بس.
+create table if not exists trips (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  vehicle_type text not null default 'motorcycle',
+  started_at timestamptz not null default now(),
+  ended_at timestamptz,
+  distance_km numeric default 0,
+  distance_source text default 'gps',
+  odometer_start numeric,
+  odometer_end numeric,
+  created_at timestamptz not null default now()
+);
+
+-- ---------- إعدادات المركبة والتكاليف (سجل واحد لكل مستخدم) ----------
+-- fuel_price_per_litre: سعر اللتر (قابل للتعديل — أسعار نوفمبر 2026:
+--   بنزين 92: 22.25، 95: 24.00، 80: 20.75، ديزل: 20.50 جنيه/لتر —
+--   دي لقطة تاريخية مش سعر ثابت، لازم تتعدل لما الأسعار تتغير)
+-- km_per_litre: كم/لتر (قابل للتعديل، والتطبيق بيتعلمه من fuel_logs)
+-- purchase_price / resale_value / lifetime_km: لحساب الإهلاك لكل كم
+-- monthly_depreciation: بديل شهري لو الأرقام دي مش معروفة
+-- fee_per_parcel: أجر الطرد (بيحدده المشغّل — مفيش سعر مخترع)
+create table if not exists vehicle_settings (
+  user_id uuid primary key references users(id) on delete cascade,
+  vehicle_type text not null default 'motorcycle',
+  fuel_type text not null default '92',
+  fuel_price_per_litre numeric not null default 22.25,
+  km_per_litre numeric,
+  purchase_price numeric,
+  resale_value numeric,
+  lifetime_km numeric,
+  monthly_depreciation numeric,
+  fee_per_parcel numeric not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+-- ---------- نصوص الواجهة (app_settings) ----------
+-- نصوص الواجهة القابلة للتعديل من الأدمن الرئيسي بس (اسم التطبيق،
+-- عناوين الشاشات، أزرار الواجهة، أسباب الرفض الخمسة). سجل واحد
+-- بمفتاح 'ui_text' وقيمته JSON فيه كل النصوص. التطبيق بيقرا
+-- الكتابات من هنا (بعد المزامنة) أو من نسخته المحلية.
+create table if not exists app_settings (
+  key text primary key,
+  value text not null default '{}',
+  updated_at timestamptz not null default now()
+);
+
+-- ---------- Row Level Security ----------
+alter table users enable row level security;
+alter table parcels enable row level security;
+alter table assignments enable row level security;
+alter table delivery_events enable row level security;
+alter table expenses enable row level security;
+alter table fuel_logs enable row level security;
+alter table trips enable row level security;
+alter table vehicle_settings enable row level security;
+alter table app_settings enable row level security;
+
+-- TODO: شدّد السياسات دي قبل الاستخدام الحقيقي!
+-- السياسات اللي تحت مفتوحة للتجربة والتطوير بس (أي عميل يقدر
+-- يقرأ ويكتب) — لازم تتغير لـ: كل مستخدم يشوف سجلاته بس،
+-- والأدمن الفرعي يشوف اللي تحته، والأدمن الرئيسي يشوف الكل،
+-- وده بعد تفعيل Supabase Auth وربط auth.uid() بجدول users.
+create policy "dev: allow all on users"            on users            for all using (true) with check (true);
+create policy "dev: allow all on parcels"          on parcels          for all using (true) with check (true);
+create policy "dev: allow all on assignments"      on assignments      for all using (true) with check (true);
+create policy "dev: allow all on delivery_events"  on delivery_events  for all using (true) with check (true);
+create policy "dev: allow all on expenses"         on expenses         for all using (true) with check (true);
+create policy "dev: allow all on fuel_logs"        on fuel_logs        for all using (true) with check (true);
+create policy "dev: allow all on trips"            on trips            for all using (true) with check (true);
+create policy "dev: allow all on vehicle_settings" on vehicle_settings for all using (true) with check (true);
+create policy "dev: allow all on app_settings" on app_settings for all using (true) with check (true);
+
+-- ترحيل لقاعدة موجودة أصلًا (نفّذ البلوك ده بس لو نفّذت نسخة قديمة من الملف):
+-- alter table parcels drop constraint if exists parcels_status_check;
+-- alter table parcels add constraint parcels_status_check check (status in ('pending','assigned','delivered','failed','rejected','rescheduled','returned','handed'));
+-- alter table parcels add column if not exists rejection_reason text;
+-- alter table parcels add column if not exists rejection_custom text;
+-- alter table parcels add column if not exists delivery_date date;
+-- alter table delivery_events add column if not exists rejection_reason text;
+-- alter table delivery_events add column if not exists rejection_custom text;
+
+-- فهارس للأداء (مهمة مع 500 مستخدم)
+create index if not exists idx_users_parent_id    on users(parent_id);
+create index if not exists idx_users_role         on users(role);
+create index if not exists idx_parcels_assigned_to on parcels(assigned_to);
+create index if not exists idx_parcels_status     on parcels(status);
+create index if not exists idx_parcels_created_by on parcels(created_by);
+create index if not exists idx_parcels_awb        on parcels(awb);
+create index if not exists idx_parcels_delivery_date on parcels(delivery_date);
+create index if not exists idx_assignments_to     on assignments(to_user_id);
+create index if not exists idx_assignments_parcel on assignments(parcel_id);
+create index if not exists idx_events_parcel      on delivery_events(parcel_id);
+create index if not exists idx_events_user        on delivery_events(user_id);
+create index if not exists idx_expenses_user      on expenses(user_id);
+create index if not exists idx_fuel_user          on fuel_logs(user_id);
+create index if not exists idx_trips_user         on trips(user_id);

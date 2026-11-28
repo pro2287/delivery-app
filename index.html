@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b2239">
+  <meta name="description" content="دليفري المندوب — منظم شخصي لمندوب الشحن: استلام طرود، تسليم وتعليم، حساب تكاليف البنزين والصيانة والإهلاك وصافي المكسب. يشتغل أوفلاين.">
+  <title>دليفري المندوب</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- ===== Header ===== -->
+  <header class="app-header">
+    <div class="logo">
+      <img src="icon.svg" alt="شعار دليفري المندوب" width="44" height="44">
+      <div>
+        <h1 id="app-name">دليفري المندوب</h1>
+        <span class="tagline" id="app-tagline">استلم • سلّم • علّم • احسب فلوسك</span>
+      </div>
+    </div>
+    <button type="button" id="sync-status" class="sync-badge" data-state="local" aria-live="polite">وضع محلي</button>
+    <button type="button" id="install-btn" class="install-btn" hidden>ثبّت التطبيق</button>
+  </header>
+
+  <!-- ===== Update banner: نسخة جديدة من التطبيق ===== -->
+  <div id="update-banner" class="update-banner" role="status" hidden>
+    <span>🔄 فيه تحديث جديد للتطبيق</span>
+    <button type="button" id="update-btn" class="btn btn-green">حدّث دلوقتي</button>
+  </div>
+
+  <!-- ===== Offline note ===== -->
+  <div id="offline-note" class="offline-note" role="status">أنت أوفلاين — البيانات بتتسجل على موبايلك وهتتزامن لما النت يرجع</div>
+
+  <main>
+
+    <!-- ===== First-run setup: create the main admin ===== -->
+    <section class="screen" data-screen="setup" id="screen-setup" aria-label="إعداد أول مرة">
+      <h2>أهلاً بيك 👋 أول مرة؟</h2>
+      <p class="muted">اعمل حساب الأدمن الرئيسي — ده اللي هيشوف كل حاجة ويعمل حسابات المناديب اللي تحته.</p>
+      <form id="setup-form" class="card" novalidate>
+        <div>
+          <label for="setup-name">اسم الأدمن الرئيسي</label>
+          <input type="text" id="setup-name" name="name" value="إسلام" required>
+        </div>
+        <div>
+          <label for="setup-username">اسم المستخدم</label>
+          <input type="text" id="setup-username" name="username" value="islam" autocomplete="username" required>
+        </div>
+        <div>
+          <label for="setup-password">كلمة السر</label>
+          <input type="password" id="setup-password" name="password" autocomplete="new-password" required>
+        </div>
+        <div>
+          <label for="setup-vehicle">بتلف بإيه؟</label>
+          <select id="setup-vehicle" name="vehicle">
+            <option value="motorcycle">🏍️ موتوسيكل</option>
+            <option value="car">🚗 عربية</option>
+          </select>
+        </div>
+        <p id="setup-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">اعمل حساب الأدمن الرئيسي</button>
+      </form>
+      <div class="card">
+        <h3>أو جرّب ببيانات تجريبية</h3>
+        <p class="muted">هيعمل أدمن (إسلام) ومندوبين (عمر ومحمد) و10 طرود تجريبية، عشان تشوف كل حاجة شغالة قبل ما تدخل بياناتك الحقيقية. تقدر تمسحها بعدين من الإعدادات.</p>
+        <button type="button" id="demo-seed-btn" class="btn btn-secondary btn-block">🧪 جرّب ببيانات تجريبية</button>
+      </div>
+    </section>
+
+    <!-- ===== Login ===== -->
+    <section class="screen" data-screen="login" id="screen-login" aria-label="تسجيل الدخول">
+      <h2>تسجيل الدخول</h2>
+      <p class="muted">الأدمن هو اللي بيعملك اسم المستخدم وكلمة السر ويبعتهملك. دخّلهم هنا.</p>
+      <form id="login-form" class="card" novalidate>
+        <div>
+          <label for="login-username">اسم المستخدم</label>
+          <input type="text" id="login-username" name="username" autocomplete="username" required>
+        </div>
+        <div>
+          <label for="login-password">كلمة السر</label>
+          <input type="password" id="login-password" name="password" autocomplete="current-password" required>
+        </div>
+        <p id="login-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">دخول</button>
+      </form>
+      <div class="card">
+        <h3>أو جرّب ببيانات تجريبية</h3>
+        <p class="muted">لو لسه معملتش حساب، جرّب التطبيق ببيانات تجريبية (أدمن إسلام / عمر / محمد).</p>
+        <button type="button" id="demo-seed-btn-2" class="btn btn-secondary btn-block">🧪 جرّب ببيانات تجريبية</button>
+      </div>
+    </section>
+
+    <!-- ===== Home / dashboard ===== -->
+    <section class="screen" data-screen="home" id="screen-home" aria-label="الصفحة الرئيسية">
+      <h2 id="home-hello">أهلاً بيك</h2>
+      <p class="muted" id="home-role">—</p>
+      <div id="home-summary"></div>
+
+      <div class="home-grid">
+        <button type="button" class="home-btn primary" data-goto="shipments">
+          <span class="ico">📦</span><span class="label" data-ui-key="shipments_label">شحنات اليوم</span><span class="sub">اختار التاريخ ودخّل الشحنات</span>
+        </button>
+        <button type="button" class="home-btn" data-goto="pending">
+          <span class="ico">⏳</span><span class="label" data-ui-key="pending_label">الحاجات المعلّقة</span><span class="sub"><span id="home-pending-count">0</span> مرفوضة ومستنية</span>
+        </button>
+        <button type="button" class="home-btn" data-goto="reports">
+          <span class="ico">💰</span><span class="label" data-ui-key="reports_label">حساب اليوم والتقارير</span><span class="sub">كسبت كام؟ وناقص إيه؟</span>
+        </button>
+        <button type="button" class="home-btn" data-goto="costs">
+          <span class="ico">🛣️</span><span class="label" data-ui-key="costs_label">تكاليفي</span><span class="sub">مشوار • بنزين • صيانة</span>
+        </button>
+        <button type="button" class="home-btn" data-goto="assign" id="home-assign-btn">
+          <span class="ico">🤝</span><span class="label">وزّع طرود</span><span class="sub">سلّم لمناديب تحتك</span>
+        </button>
+        <button type="button" class="home-btn" data-goto="users" id="home-users-btn">
+          <span class="ico">👥</span><span class="label">المناديب والمستخدمين</span><span class="sub">شجرة الأدمن</span>
+        </button>
+      </div>
+
+      <div class="card">
+        <h3>📌 فاكر؟ التطبيق ده ليك انت بس</h3>
+        <p>مش تطبيق شركة ولا عميل — العميل مش بيكتب حاجة هنا. انت اللي بتسجل وبتعلم، والتطبيق بيحسب لك فلوسك وتكاليفك.</p>
+      </div>
+    </section>
+
+    <!-- ===== Shipments of the day ===== -->
+    <section class="screen" data-screen="shipments" id="screen-shipments" aria-label="شحنات اليوم">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2 data-ui-key="shipments_title">📦 شحنات اليوم</h2>
+      <div class="card">
+        <div>
+          <label for="ship-date">التاريخ</label>
+          <input type="date" id="ship-date" name="date">
+        </div>
+        <div class="stat-grid" id="ship-summary"></div>
+        <button type="button" class="btn btn-block" data-goto="parcel-add">➕ أضف شحنات اليوم</button>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn btn-secondary" id="ship-order-btn">🗺️ رتّب بالدور</button>
+        <button type="button" class="btn btn-secondary" id="ship-maps-btn">🧭 افتحها في جوجل مابس</button>
+      </div>
+      <ul id="ship-list" class="list"></ul>
+      <p class="empty-state" id="ship-empty">مفيش شحنات في التاريخ ده. اضغط «أضف شحنات اليوم».</p>
+    </section>
+
+    <!-- ===== Pending / held parcels ===== -->
+    <section class="screen" data-screen="pending" id="screen-pending" aria-label="الحاجات المعلقة">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2 data-ui-key="pending_title">⏳ الحاجات المعلّقة</h2>
+      <p class="muted">دي الطرود المرفوضة — بتفضل معلّقة هنا لحد ما ترجّعها للشركة وتعلّم «تم الإعادة»، أو تشوف هتعمل فيها إيه.</p>
+      <ul id="pending-list" class="list"></ul>
+      <p class="empty-state" id="pending-empty">مفيش حاجة معلّقة — كل الطرود مخلصة. 🎉</p>
+    </section>
+
+    <!-- ===== Costs hub: one job per screen, reached from here ===== -->
+    <section class="screen" data-screen="costs" id="screen-costs" aria-label="تكاليفي">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>🛣️ تكاليفي</h2>
+      <p class="muted">كل حاجة من دول شاشة لوحدها، وبس.</p>
+      <div class="home-grid">
+        <button type="button" class="home-btn" data-goto="trip"><span class="ico">🛣️</span><span class="label">مشوار جديد</span><span class="sub">GPS وعداد وكيلومترات</span></button>
+        <button type="button" class="home-btn" data-goto="fuel"><span class="ico">⛽</span><span class="label">بنزين</span><span class="sub">سجّل تعبئة</span></button>
+        <button type="button" class="home-btn" data-goto="expenses"><span class="ico">🔧</span><span class="label">مصروف / صيانة</span><span class="sub">زيت، كاوتش، تصليح</span></button>
+        <button type="button" class="home-btn" data-goto="vehicle"><span class="ico">🏍️</span><span class="label">مركبتي والتكاليف</span><span class="sub">بنزين وصيانة وإهلاك</span></button>
+        <button type="button" class="home-btn" data-goto="scan"><span class="ico">📷</span><span class="label">مسح باركود</span><span class="sub">استلم بالكاميرا</span></button>
+        <button type="button" class="home-btn" data-goto="settings"><span class="ico">⚙️</span><span class="label">الإعدادات</span><span class="sub">مزامنة وتصدير ونسخ</span></button>
+      </div>
+    </section>
+
+    <!-- ===== Edit interface text (main admin only) ===== -->
+    <section class="screen" data-screen="edit-ui" id="screen-edit-ui" aria-label="تعديل الواجهة">
+      <button type="button" class="back-link" data-goto="settings">← رجوع للإعدادات</button>
+      <h2>✏️ تعديل الواجهة</h2>
+      <p class="muted">دي للأدمن الرئيسي بس — غيّر كتابات التطبيق هنا، وهتتطبق عندك فورًا. المناديب والأدمن الفرعي مش بيشوفوا الصفحة دي.</p>
+      <form id="edit-ui-form" class="card" novalidate></form>
+      <p id="edit-ui-msg" class="form-msg" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- ===== Parcels list ===== -->
+    <section class="screen" data-screen="parcels" id="screen-parcels" aria-label="الطرود">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>الطرود</h2>
+      <div class="chip-row" id="parcels-filter" role="group" aria-label="فلترة الطرود">
+        <button type="button" class="chip" data-filter="today" aria-pressed="true">النهاردة</button>
+        <button type="button" class="chip" data-filter="all" aria-pressed="false">الكل</button>
+        <button type="button" class="chip" data-filter="pending" aria-pressed="false">مستلم</button>
+        <button type="button" class="chip" data-filter="assigned" aria-pressed="false">متوزع</button>
+        <button type="button" class="chip" data-filter="delivered" aria-pressed="false">اتسلم ✓</button>
+        <button type="button" class="chip" data-filter="rejected" aria-pressed="false">مرفوضة ✗</button>
+        <button type="button" class="chip" data-filter="rescheduled" aria-pressed="false">اتأجل</button>
+        <button type="button" class="chip" data-filter="returned" aria-pressed="false">رجع</button>
+      </div>
+      <div class="chip-row">
+        <button type="button" class="btn btn-secondary" id="order-route-btn">🗺️ رتّب بالدور (أقرب جار)</button>
+        <button type="button" class="btn btn-secondary" id="maps-all-btn">🧭 افتح كل العناوين في جوجل مابس</button>
+      </div>
+      <p class="hint" id="parcels-count"></p>
+      <ul id="parcels-list" class="list"></ul>
+      <p class="empty-state" id="parcels-empty">لسه مفيش طرود هنا. اضغط «سجّل طرد جديد».</p>
+      <button type="button" class="btn btn-block" data-goto="parcel-add">📦 سجّل طرد جديد</button>
+    </section>
+
+    <!-- ===== Add parcel ===== -->
+    <section class="screen" data-screen="parcel-add" id="screen-parcel-add" aria-label="تسجيل طرد جديد">
+      <button type="button" class="back-link" data-goto="parcels">← رجوع للطرود</button>
+      <h2>سجّل طرد جديد</h2>
+      <p class="muted">سجّل كل حاجة بالظبط — العنوان والعلامة المميزة وقيمة الطرد والمفروض تلم كام. الكود البريدي مش مطلوب خالص.</p>
+      <form id="parcel-form" class="card" novalidate>
+        <div class="row2">
+          <div>
+            <label for="p-date">تاريخ الشحنة</label>
+            <input type="date" id="p-date" name="date" required>
+          </div>
+          <div>
+            <label for="p-awb">رقم الشحنة / الباركود (لو موجود)</label>
+            <input type="text" id="p-awb" name="awb" placeholder="مثال: AWB123456" inputmode="text">
+          </div>
+        </div>
+        <div>
+          <label for="p-name">اسم المستلم</label>
+          <input type="text" id="p-name" name="name" placeholder="اسم اللي هيستلم" required>
+        </div>
+        <div>
+          <label for="p-phone">تليفون المستلم</label>
+          <input type="tel" id="p-phone" name="phone" placeholder="01xxxxxxxxx" inputmode="tel" dir="ltr" style="text-align:right">
+        </div>
+        <div>
+          <label for="p-address">العنوان</label>
+          <textarea id="p-address" name="address" placeholder="الشارع، رقم العمارة، الدور، الشقة…" required></textarea>
+        </div>
+        <div>
+          <label for="p-landmark">العلامة المميزة (مهمة جدًا في مصر)</label>
+          <input type="text" id="p-landmark" name="landmark" placeholder="مثال: جنب الجامع، قدام الصيدلية…">
+        </div>
+        <div class="row2">
+          <div>
+            <label for="p-district">المنطقة / الحي</label>
+            <input type="text" id="p-district" name="district" placeholder="مثال: مدينة نصر">
+          </div>
+          <div>
+            <label for="p-governorate">المحافظة</label>
+            <input type="text" id="p-governorate" name="governorate" placeholder="مثال: القاهرة">
+          </div>
+        </div>
+        <div class="row2">
+          <div>
+            <label for="p-value">قيمة الطرد (جنيه)</label>
+            <input type="number" id="p-value" name="value" min="0" step="1" inputmode="numeric" placeholder="0" required>
+          </div>
+          <div>
+            <label for="p-cod">المفروض تلم كام (تحصيل) (جنيه)</label>
+            <input type="number" id="p-cod" name="cod" min="0" step="1" inputmode="numeric" placeholder="0" required>
+          </div>
+        </div>
+        <div>
+          <label for="p-fee">أجرك عن الطرد ده (جنيه) — لو الشركة بتدفع لك لكل طرد</label>
+          <input type="number" id="p-fee" name="fee" min="0" step="1" inputmode="numeric" placeholder="0">
+          <p class="field-note">لو فاضي، هيستخدم الأجر الافتراضي من صفحة «مركبتي والتكاليف».</p>
+        </div>
+        <div class="row2">
+          <div>
+            <label for="p-lat">خط العرض (اختياري — للترتيب)</label>
+            <input type="number" id="p-lat" name="lat" step="0.000001" inputmode="decimal" placeholder="30.05">
+          </div>
+          <div>
+            <label for="p-lng">خط الطول (اختياري — للترتيب)</label>
+            <input type="number" id="p-lng" name="lng" step="0.000001" inputmode="decimal" placeholder="31.25">
+          </div>
+        </div>
+        <p id="parcel-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">💾 احفظ الطرد</button>
+      </form>
+    </section>
+
+    <!-- ===== Parcel detail / mark delivery ===== -->
+    <section class="screen" data-screen="parcel-detail" id="screen-parcel-detail" aria-label="تفاصيل الطرد">
+      <button type="button" class="back-link" data-goto="parcels">← رجوع للطرود</button>
+      <h2>تفاصيل الطرد</h2>
+      <div id="parcel-detail"></div>
+      <div class="card" id="parcel-actions">
+        <h3>علّم على الطرد ده</h3>
+        <p class="muted">انت اللي بتعلم بنفسك — العميل مش بيكتب حاجة هنا.</p>
+        <div>
+          <label for="pd-cod">اللي اتحصّل فعلًا (جنيه)</label>
+          <input type="number" id="pd-cod" name="cod-collected" min="0" step="1" inputmode="numeric" placeholder="0">
+        </div>
+        <div>
+          <label>سبب الرفض — اختار واحد (إجباري لو مرفوضة)</label>
+          <div class="reason-grid" id="pd-reason-grid" role="group" aria-label="سبب الرفض"></div>
+          <div id="pd-reason-custom-wrap" hidden>
+            <label for="pd-reason-custom">اكتب السبب بنفسك</label>
+            <input type="text" id="pd-reason-custom" name="reason-custom" placeholder="مثال: العميل طلب تغيير المنتج">
+          </div>
+        </div>
+        <div>
+          <label for="pd-note">ملاحظة (اختياري)</label>
+          <input type="text" id="pd-note" name="note" placeholder="مثال: كلمته وهيستلم بكرة">
+        </div>
+        <div>
+          <label for="pd-photo">صورة إثبات التسليم (اختياري — بتتضغط وتتحفظ على موبايلك)</label>
+          <input type="file" id="pd-photo" name="photo" accept="image/*" capture="environment">
+        </div>
+        <p id="pd-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="button" class="btn btn-green btn-block" id="pd-delivered">✅ اتسلم</button>
+        <button type="button" class="btn btn-danger btn-block" id="pd-rejected">❌ مرفوضة</button>
+        <button type="button" class="btn btn-orange btn-block" id="pd-rescheduled">🕐 تأجيل لليوم التالي</button>
+        <button type="button" class="btn btn-secondary btn-block" id="pd-returned">↩️ إرجاع للشركة</button>
+      </div>
+      <div id="parcel-history"></div>
+    </section>
+
+    <!-- ===== Barcode scan ===== -->
+    <section class="screen" data-screen="scan" id="screen-scan" aria-label="مسح باركود">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>📷 مسح باركود</h2>
+      <p class="muted">وجّه الكاميرا للباركود — كل مسحة بتعمل صوت وعدّاد. لو الكاميرا مش مدعومة، اكتب الرقم يدوي تحت.</p>
+      <div class="card scan-box">
+        <video id="scan-video" playsinline muted></video>
+        <p id="scan-status" class="form-msg" role="status" aria-live="polite">الكاميرا لسه مشتغلتش — اضغط «شغّل الكاميرا».</p>
+        <div class="stat-grid">
+          <div class="stat"><div class="num" id="scan-count">0</div><div class="lbl">اتمسح النهاردة</div></div>
+          <div class="stat"><div class="num" id="scan-total">0</div><div class="lbl">إجمالي الطرود</div></div>
+        </div>
+        <button type="button" class="btn btn-block" id="scan-start-btn">📷 شغّل الكاميرا</button>
+        <button type="button" class="btn btn-secondary btn-block" id="scan-stop-btn">⏹️ وقّف الكاميرا</button>
+      </div>
+      <form id="scan-manual-form" class="card" novalidate>
+        <div>
+          <label for="scan-manual">أو اكتب رقم الباركود يدوي</label>
+          <input type="text" id="scan-manual" name="awb" placeholder="رقم الشحنة / الباركود">
+        </div>
+        <p id="scan-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">🔍 دوّر على الطرد ده</button>
+      </form>
+      <ul id="scan-results" class="list"></ul>
+    </section>
+
+    <!-- ===== Assign parcels ===== -->
+    <section class="screen" data-screen="assign" id="screen-assign" aria-label="توزيع الطرود">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>🤝 وزّع طرود</h2>
+      <p class="muted">علّم على الطرود اللي عايز تسلّمها لمندوب تحتك، واختار المندوب. التطبيق هيحسب له تلقائي المفروض يجيب لك كام آخر اليوم.</p>
+      <div class="card">
+        <div>
+          <label for="assign-to">سلّم الطرود دي لمين؟</label>
+          <select id="assign-to" name="assign-to"></select>
+        </div>
+        <p id="assign-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="button" class="btn btn-block" id="assign-btn">🤝 سلّم الطرود المختارة</button>
+      </div>
+      <p class="hint" id="assign-count"></p>
+      <ul id="assign-list" class="list"></ul>
+      <p class="empty-state" id="assign-empty">مفيش طرود جاهزة للتوزيع.</p>
+    </section>
+
+    <!-- ===== Users / tree ===== -->
+    <section class="screen" data-screen="users" id="screen-users" aria-label="المناديب والمستخدمين">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>👥 المناديب والمستخدمين</h2>
+      <p class="muted" id="users-note">شجرة الأدمن: الأدمن الرئيسي يشوف الكل، الأدمن الفرعي يشوف اللي تحته بس، والمندوب العادي يشوف الجزء بتاعه بس.</p>
+      <div id="users-tree"></div>
+      <button type="button" class="btn btn-block" data-goto="user-add" id="users-add-btn">➕ اعمل حساب جديد</button>
+    </section>
+
+    <!-- ===== Add user ===== -->
+    <section class="screen" data-screen="user-add" id="screen-user-add" aria-label="عمل حساب جديد">
+      <button type="button" class="back-link" data-goto="users">← رجوع للمستخدمين</button>
+      <h2>اعمل حساب جديد</h2>
+      <form id="user-form" class="card" novalidate>
+        <div>
+          <label for="u-name">الاسم</label>
+          <input type="text" id="u-name" name="name" placeholder="مثال: عمر" required>
+        </div>
+        <div>
+          <label for="u-username">اسم المستخدم</label>
+          <input type="text" id="u-username" name="username" autocomplete="username" required>
+        </div>
+        <div>
+          <label for="u-password">كلمة السر</label>
+          <input type="password" id="u-password" name="password" autocomplete="new-password" required>
+        </div>
+        <div>
+          <label for="u-phone">التليفون (اختياري)</label>
+          <input type="tel" id="u-phone" name="phone" placeholder="01xxxxxxxxx" inputmode="tel">
+        </div>
+        <div>
+          <label for="u-role">الدور</label>
+          <select id="u-role" name="role">
+            <option value="courier">🚴 مندوب عادي</option>
+            <option value="sub_admin">👤 أدمن فرعي</option>
+            <option value="main_admin">👑 أدمن رئيسي (للأدمن الرئيسي بس)</option>
+          </select>
+        </div>
+        <div>
+          <label for="u-parent">تحت مين في الشجرة؟</label>
+          <select id="u-parent" name="parent"></select>
+          <p class="field-note">الأدمن الفرعي بيشوف بس المستخدمين اللي تحته. المندوب العادي بيشوف طروده بس.</p>
+        </div>
+        <div>
+          <label for="u-vehicle">بيلف بإيه؟</label>
+          <select id="u-vehicle" name="vehicle">
+            <option value="motorcycle">🏍️ موتوسيكل</option>
+            <option value="car">🚗 عربية</option>
+          </select>
+        </div>
+        <p id="user-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">💾 اعمل الحساب</button>
+      </form>
+    </section>
+
+    <!-- ===== Trip / GPS ===== -->
+    <section class="screen" data-screen="trip" id="screen-trip" aria-label="مشوار جديد">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>🛣️ مشوار جديد</h2>
+      <div class="card">
+        <p class="note">⚠️ <b>مهم:</b> الـ PWA مبيقدرش يتتبع GPS في الخلفية بشكل موثوق لما المتصفح يتقفل أو الموبايل ينام — التتبع شغال والمشوار مفتوح بس، والتطبيق مفتوح قدامك. لو قفلت التطبيق، كمّل بعدّاد العربية أو بالإدخال اليدوي تحت.</p>
+        <div class="stat-grid">
+          <div class="stat"><div class="num" id="trip-live-km">0.0</div><div class="lbl">كيلومتر (GPS)</div></div>
+          <div class="stat"><div class="num" id="trip-live-time">0:00</div><div class="lbl">مدة المشوار</div></div>
+        </div>
+        <p class="hint" id="trip-status">مفيش مشوار شغال دلوقتي.</p>
+        <button type="button" class="btn btn-green btn-block" id="trip-start-btn">▶️ ابدأ المشوار (GPS)</button>
+        <button type="button" class="btn btn-danger btn-block" id="trip-end-btn" disabled>⏹️ خلّص المشوار</button>
+      </div>
+      <form id="trip-odo-form" class="card" novalidate>
+        <h3>أو سجّل المشوار بعدّاد العربية / يدوي</h3>
+        <div class="row2">
+          <div>
+            <label for="trip-odo-start">قراءة العداد في البداية (كم)</label>
+            <input type="number" id="trip-odo-start" name="odo-start" min="0" step="0.1" inputmode="decimal" placeholder="0">
+          </div>
+          <div>
+            <label for="trip-odo-end">قراءة العداد في النهاية (كم)</label>
+            <input type="number" id="trip-odo-end" name="odo-end" min="0" step="0.1" inputmode="decimal" placeholder="0">
+          </div>
+        </div>
+        <div>
+          <label for="trip-manual-km">أو المسافة يدوي (كم)</label>
+          <input type="number" id="trip-manual-km" name="manual-km" min="0" step="0.1" inputmode="decimal" placeholder="مثال: 80">
+        </div>
+        <p class="field-note">الأولوية: GPS (لو متاح) ← فرق العداد ← إدخال يدوي ← المسافة المخططة. ومصدر المسافة بيظهر في التقرير عشان الرقم يبقى قابل للمراجعة.</p>
+        <p id="trip-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">💾 احفظ المشوار ده</button>
+      </form>
+      <div class="card">
+        <h3>مشاوير النهاردة</h3>
+        <ul id="trips-list" class="list"></ul>
+        <p class="empty-state" id="trips-empty">لسه مفيش مشاوير النهاردة.</p>
+      </div>
+    </section>
+
+    <!-- ===== Fuel ===== -->
+    <section class="screen" data-screen="fuel" id="screen-fuel" aria-label="بنزين">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>⛽ بنزين</h2>
+      <p class="muted">كل تعبئة بتعلّم التطبيق استهلاكك الحقيقي (كم/لتر = الكيلومترات بين تعبئتين ÷ اللترات).</p>
+      <div class="card" id="fuel-learned"></div>
+      <form id="fuel-form" class="card" novalidate>
+        <div class="row2">
+          <div>
+            <label for="f-litres">اللترات</label>
+            <input type="number" id="f-litres" name="litres" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 5">
+          </div>
+          <div>
+            <label for="f-amount">المبلغ المدفوع (جنيه)</label>
+            <input type="number" id="f-amount" name="amount" min="0" step="1" inputmode="numeric" placeholder="مثال: 111">
+          </div>
+        </div>
+        <div class="row2">
+          <div>
+            <label for="f-price">سعر اللتر (جنيه) — بيتملا من إعداداتك</label>
+            <input type="number" id="f-price" name="price" min="0" step="0.01" inputmode="decimal" placeholder="22.25">
+          </div>
+          <div>
+            <label for="f-odometer">قراءة العداد (كم) — عشان نتعلم كم/لتر</label>
+            <input type="number" id="f-odometer" name="odometer" min="0" step="0.1" inputmode="decimal" placeholder="0">
+          </div>
+        </div>
+        <div>
+          <label for="f-type">نوع البنزين</label>
+          <select id="f-type" name="type">
+            <option value="92">بنزين 92</option>
+            <option value="95">بنزين 95</option>
+            <option value="80">بنزين 80</option>
+            <option value="diesel">ديزل</option>
+          </select>
+        </div>
+        <p id="fuel-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">💾 احفظ التعبئة</button>
+      </form>
+      <div class="card">
+        <h3>آخر التعبئات</h3>
+        <ul id="fuel-list" class="list"></ul>
+        <p class="empty-state" id="fuel-empty">لسه مفيش تعبئات.</p>
+      </div>
+    </section>
+
+    <!-- ===== Expenses ===== -->
+    <section class="screen" data-screen="expenses" id="screen-expenses" aria-label="مصروف وصيانة">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>🔧 مصروف / صيانة</h2>
+      <p class="muted">3 ضغطات بس: اختار الفئة، اكتب المبلغ، احفظ. صورة الإيصال اختيارية. مصاريف الصيانة (زيت / كاوتش / تصليح / صيانة) بتتحسب لكل كيلومتر بطريقة الفترة: إجمالي الصيانة في فترة ÷ الكيلومترات في نفس الفترة.</p>
+      <form id="expense-form" class="card" novalidate>
+        <div class="cat-grid" id="expense-cats" role="group" aria-label="فئة المصروف">
+          <button type="button" class="cat-btn" data-cat="oil" aria-pressed="false"><span class="ico">🛢️</span>زيت</button>
+          <button type="button" class="cat-btn" data-cat="tyre" aria-pressed="false"><span class="ico">🛞</span>كاوتش</button>
+          <button type="button" class="cat-btn" data-cat="repair" aria-pressed="false"><span class="ico">🔧</span>تصليح</button>
+          <button type="button" class="cat-btn" data-cat="service" aria-pressed="false"><span class="ico">🧰</span>صيانة</button>
+          <button type="button" class="cat-btn" data-cat="toll" aria-pressed="false"><span class="ico">🛣️</span>كارتة</button>
+          <button type="button" class="cat-btn" data-cat="parking" aria-pressed="false"><span class="ico">🅿️</span>ركنة</button>
+          <button type="button" class="cat-btn" data-cat="phone" aria-pressed="false"><span class="ico">📱</span>تليفون</button>
+          <button type="button" class="cat-btn" data-cat="handover" aria-pressed="false"><span class="ico">💸</span>تسليم فلوس</button>
+          <button type="button" class="cat-btn" data-cat="other" aria-pressed="true"><span class="ico">🍔</span>مصروف تاني</button>
+        </div>
+        <input type="hidden" id="e-cat" name="cat" value="other">
+        <div>
+          <label for="e-amount">المبلغ (جنيه)</label>
+          <input type="number" id="e-amount" name="amount" min="0" step="1" inputmode="numeric" placeholder="0" required>
+        </div>
+        <div>
+          <label for="e-note">ملاحظة (اختياري)</label>
+          <input type="text" id="e-note" name="note" placeholder="مثال: تغيير زيت، تسليم فلوس لعمر…">
+        </div>
+        <div>
+          <label for="e-date">التاريخ</label>
+          <input type="date" id="e-date" name="date" required>
+        </div>
+        <div>
+          <label for="e-photo">صورة الإيصال (اختياري)</label>
+          <input type="file" id="e-photo" name="photo" accept="image/*" capture="environment">
+        </div>
+        <p id="expense-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">💾 احفظ المصروف</button>
+      </form>
+      <div class="card">
+        <h3>مصاريف النهاردة</h3>
+        <ul id="expenses-list" class="list"></ul>
+        <p class="empty-state" id="expenses-empty">لسه مفيش مصاريف النهاردة.</p>
+      </div>
+    </section>
+
+    <!-- ===== Vehicle & costs ===== -->
+    <section class="screen" data-screen="vehicle" id="screen-vehicle" aria-label="مركبتي والتكاليف">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>🏍️ مركبتي والتكاليف</h2>
+      <p class="muted">اختيار المركبة بيغيّر حساب التكلفة مش الأيقونة بس. الأسعار هنا قابلة للتعديل — أسعار نوفمبر 2026 (92: 22.25، 95: 24.00، 80: 20.75، ديزل: 20.50 جنيه/لتر) دي لقطة تاريخية مش سعر ثابت.</p>
+      <form id="vehicle-form" class="card" novalidate>
+        <div>
+          <label for="v-type">بتلف بإيه؟</label>
+          <select id="v-type" name="type">
+            <option value="motorcycle">🏍️ موتوسيكل</option>
+            <option value="car">🚗 عربية</option>
+          </select>
+        </div>
+        <div class="row2">
+          <div>
+            <label for="v-fuel-type">نوع البنزين</label>
+            <select id="v-fuel-type" name="fuel-type">
+              <option value="92">بنزين 92</option>
+              <option value="95">بنزين 95</option>
+              <option value="80">بنزين 80</option>
+              <option value="diesel">ديزل</option>
+            </select>
+          </div>
+          <div>
+            <label for="v-price">سعر اللتر (جنيه)</label>
+            <input type="number" id="v-price" name="price" min="0" step="0.01" inputmode="decimal" required>
+          </div>
+        </div>
+        <div>
+          <label for="v-kml">استهلاكك (كم/لتر)</label>
+          <input type="number" id="v-kml" name="kml" min="0" step="0.1" inputmode="decimal" placeholder="موتوسيكل: 30 — عربية صغيرة: 15">
+          <p class="field-note" id="v-kml-note"></p>
+        </div>
+        <div>
+          <label for="v-fee">أجرك الافتراضي لكل طرد متسلم (جنيه)</label>
+          <input type="number" id="v-fee" name="fee" min="0" step="1" inputmode="numeric" placeholder="0">
+          <p class="field-note">الأجر بيتحدد من المشغّل — مفيش سعر مخترع هنا. لو صفر، التقرير هيقولك «حدد أجر الطرد».</p>
+        </div>
+        <h3>الإهلاك (الاهلاك) — قيمة المركبة بتقل وهي شغالة</h3>
+        <p class="muted">الطريقة الأولى (لكل كم): (سعر الشراء − سعر البيع المتوقع) ÷ العمر المتوقع بالكيلومتر. لو مش عارف الأرقام دي، استخدم البديل الشهري تحت.</p>
+        <div class="row2">
+          <div>
+            <label for="v-purchase">سعر الشراء (جنيه)</label>
+            <input type="number" id="v-purchase" name="purchase" min="0" step="1" inputmode="numeric" placeholder="مثال: 60000">
+          </div>
+          <div>
+            <label for="v-resale">سعر البيع المتوقع (جنيه)</label>
+            <input type="number" id="v-resale" name="resale" min="0" step="1" inputmode="numeric" placeholder="مثال: 15000">
+          </div>
+        </div>
+        <div class="row2">
+          <div>
+            <label for="v-lifetime">العمر المتوقع (كم)</label>
+            <input type="number" id="v-lifetime" name="lifetime" min="0" step="1" inputmode="numeric" placeholder="مثال: 60000">
+          </div>
+          <div>
+            <label for="v-monthly-dep">أو: الإهلاك الشهري (جنيه/شهر)</label>
+            <input type="number" id="v-monthly-dep" name="monthly-dep" min="0" step="1" inputmode="numeric" placeholder="مثال: 1000">
+          </div>
+        </div>
+        <p id="vehicle-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">💾 احفظ إعدادات المركبة</button>
+      </form>
+      <div class="card" id="vehicle-summary"></div>
+    </section>
+
+    <!-- ===== Reports / end of day ===== -->
+    <section class="screen" data-screen="reports" id="screen-reports" aria-label="حساب اليوم">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2 data-ui-key="reports_title">💰 حساب اليوم والتقارير</h2>
+      <div class="chip-row" id="report-tabs" role="group" aria-label="نوع التقرير">
+        <button type="button" class="chip" data-tab="daily" aria-pressed="true">📅 تقرير يومي</button>
+        <button type="button" class="chip" data-tab="monthly" aria-pressed="false">🗓️ تقرير شهري</button>
+        <button type="button" class="chip" data-tab="rejected" aria-pressed="false">❌ تقرير المرفوضات</button>
+        <button type="button" class="chip" data-tab="money" aria-pressed="false">💵 تقرير الفلوس</button>
+      </div>
+      <div class="card">
+        <div class="row2">
+          <div>
+            <label for="report-date">التاريخ</label>
+            <input type="date" id="report-date" name="date">
+          </div>
+          <div id="report-month-wrap" hidden>
+            <label for="report-month">الشهر</label>
+            <input type="month" id="report-month" name="month">
+          </div>
+          <div>
+            <label for="report-scope">لمين؟</label>
+            <select id="report-scope" name="scope"></select>
+          </div>
+        </div>
+        <button type="button" class="btn btn-block" id="report-run-btn">📊 اعرض التقرير</button>
+        <div class="chip-row">
+          <button type="button" class="btn btn-secondary" id="report-copy-btn">📋 انسخ التقرير</button>
+          <button type="button" class="btn btn-secondary" id="report-csv-btn">📥 صدّر التقرير CSV</button>
+        </div>
+      </div>
+      <div id="report-output"></div>
+      <div class="card">
+        <h3>📋 اللي المفروض يجيبوا لك فلوس آخر اليوم</h3>
+        <p class="muted">لكل مندوب تحتك: كام طرد سلّم، وكام فلوس المفروض يجيبها، والصافي بعد حسابه.</p>
+        <div id="report-per-courier"></div>
+      </div>
+    </section>
+
+    <!-- ===== Settings / sync ===== -->
+    <section class="screen" data-screen="settings" id="screen-settings" aria-label="الإعدادات والمزامنة">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>⚙️ الإعدادات والمزامنة</h2>
+      <div class="card" id="sync-card"></div>
+      <div class="card">
+        <h3>حسابك</h3>
+        <div id="account-info"></div>
+        <button type="button" class="btn btn-secondary btn-block" id="logout-btn">🚪 تسجيل خروج</button>
+      </div>
+      <div class="card" id="edit-ui-card" hidden>
+        <h3>✏️ تعديل الواجهة (للأدمن الرئيسي بس)</h3>
+        <p class="muted">غيّر كتابات التطبيق — اسم التطبيق، عناوين الشاشات، أزرار الواجهة، وأسباب الرفض الخمسة.</p>
+        <button type="button" class="btn btn-block" data-goto="edit-ui">✏️ افتح تعديل الواجهة</button>
+      </div>
+      <div class="card">
+        <h3>تصدير ونسخ احتياطي</h3>
+        <p class="muted">التصدير بيطلع ملف CSV فيه الطرود والأحداث والمصاريف — تقدر تفتحه في Excel.</p>
+        <button type="button" class="btn btn-block" id="export-csv-btn">📥 صدّر CSV</button>
+      </div>
+      <div class="card">
+        <h3>⚠️ منطقة الخطر</h3>
+        <button type="button" class="btn btn-danger btn-block" id="reset-demo-btn">🗑️ امسح كل البيانات (ابدأ من جديد)</button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===== Bottom nav ===== -->
+  <nav class="bottom-nav" aria-label="التنقل الرئيسي">
+    <button type="button" data-goto="home" class="active" aria-label="الرئيسية"><span class="ico">🏠</span>الرئيسية</button>
+    <button type="button" data-goto="shipments" aria-label="شحنات اليوم"><span class="ico">📦</span>شحنات اليوم</button>
+    <button type="button" data-goto="pending" aria-label="الحاجات المعلقة"><span class="ico">⏳</span>معلّق</button>
+    <button type="button" data-goto="parcel-add" aria-label="طرد جديد"><span class="ico">➕</span>طرد جديد</button>
+    <button type="button" data-goto="reports" aria-label="حساب اليوم"><span class="ico">💰</span>حساب اليوم</button>
+  </nav>
+
+  <!-- Scripts: order matters — config, then app logic. -->
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
