@@ -37,44 +37,23 @@
 
   <main>
 
-    <!-- ===== First-run setup: create the main admin ===== -->
-    <section class="screen" data-screen="setup" id="screen-setup" aria-label="إعداد أول مرة">
-      <h2>أهلاً بيك 👋 أول مرة؟</h2>
-      <p class="muted">اعمل حساب الأدمن الرئيسي — ده اللي هيشوف كل حاجة ويعمل حسابات المناديب اللي تحته.</p>
-      <form id="setup-form" class="card" novalidate>
-        <div>
-          <label for="setup-name">اسم الأدمن الرئيسي</label>
-          <input type="text" id="setup-name" name="name" value="إسلام" required>
-        </div>
-        <div>
-          <label for="setup-username">اسم المستخدم</label>
-          <input type="text" id="setup-username" name="username" value="islam" autocomplete="username" required>
-        </div>
-        <div>
-          <label for="setup-password">كلمة السر</label>
-          <input type="password" id="setup-password" name="password" autocomplete="new-password" required>
-        </div>
-        <div>
-          <label for="setup-vehicle">بتلف بإيه؟</label>
-          <select id="setup-vehicle" name="vehicle">
-            <option value="motorcycle">🏍️ موتوسيكل</option>
-            <option value="car">🚗 عربية</option>
-          </select>
-        </div>
-        <p id="setup-msg" class="form-msg" role="status" aria-live="polite"></p>
-        <button type="submit" class="btn btn-block">اعمل حساب الأدمن الرئيسي</button>
-      </form>
-      <div class="card">
-        <h3>أو جرّب ببيانات تجريبية</h3>
-        <p class="muted">هيعمل أدمن (إسلام) ومندوبين (عمر ومحمد) و10 طرود تجريبية، عشان تشوف كل حاجة شغالة قبل ما تدخل بياناتك الحقيقية. تقدر تمسحها بعدين من الإعدادات.</p>
-        <button type="button" id="demo-seed-btn" class="btn btn-secondary btn-block">🧪 جرّب ببيانات تجريبية</button>
+    <!-- ===== Landing: اسم التطبيق + رسمة + زرارين بس (من غير أي خانات) ===== -->
+    <section class="screen" data-screen="landing" id="screen-landing" aria-label="الصفحة الرئيسية">
+      <div class="landing-hero">
+        <img src="icon.svg" alt="شعار دليفري المندوب" width="120" height="120" class="landing-logo">
+        <h2 id="landing-name">دليفري المندوب</h2>
+        <p class="muted" id="landing-tagline">استلم • سلّم • علّم • احسب فلوسك</p>
+        <p class="landing-illustration" aria-hidden="true">📦🏍️🗺️</p>
+        <button type="button" class="btn btn-block" data-goto="login">تسجيل دخول</button>
+        <button type="button" class="btn btn-secondary btn-block" data-goto="register">إنشاء حساب جديد</button>
       </div>
     </section>
 
     <!-- ===== Login ===== -->
     <section class="screen" data-screen="login" id="screen-login" aria-label="تسجيل الدخول">
+      <button type="button" class="back-link" data-goto="landing">← رجوع</button>
       <h2>تسجيل الدخول</h2>
-      <p class="muted">الأدمن هو اللي بيعملك اسم المستخدم وكلمة السر ويبعتهملك. دخّلهم هنا.</p>
+      <p class="muted">دخّل اسم المستخدم وكلمة السر بتوعك.</p>
       <form id="login-form" class="card" novalidate>
         <div>
           <label for="login-username">اسم المستخدم</label>
@@ -88,10 +67,41 @@
         <button type="submit" class="btn btn-block">دخول</button>
       </form>
       <div class="card">
+        <h3>لسه معملتش حساب؟</h3>
+        <p class="muted">اعمل حساب جديد في دقيقة — الاسم واسم المستخدم وكلمة السر بس، من غير إيميل ولا أي حاجة تانية.</p>
+        <button type="button" class="btn btn-secondary btn-block" data-goto="register">إنشاء حساب جديد</button>
+      </div>
+      <div class="card">
         <h3>أو جرّب ببيانات تجريبية</h3>
         <p class="muted">لو لسه معملتش حساب، جرّب التطبيق ببيانات تجريبية (أدمن إسلام / عمر / محمد).</p>
         <button type="button" id="demo-seed-btn-2" class="btn btn-secondary btn-block">🧪 جرّب ببيانات تجريبية</button>
       </div>
+    </section>
+
+    <!-- ===== Register: اسم + اسم مستخدم + كلمة سر بس (من غير إيميل ولا أي حاجة) ===== -->
+    <section class="screen" data-screen="register" id="screen-register" aria-label="إنشاء حساب جديد">
+      <button type="button" class="back-link" data-goto="landing">← رجوع</button>
+      <h2>إنشاء حساب جديد</h2>
+      <p class="muted">3 حاجات بس: الاسم واسم المستخدم وكلمة السر. مفيش إيميل ولا أي حاجة تانية.</p>
+      <form id="register-form" class="card" novalidate>
+        <div>
+          <label for="r-name">الاسم</label>
+          <input type="text" id="r-name" name="name" placeholder="مثال: إسلام" required>
+        </div>
+        <div>
+          <label for="r-username">اسم المستخدم</label>
+          <input type="text" id="r-username" name="username" autocomplete="username" placeholder="مثال: islam" required>
+          <p class="field-note">اسم المستخدم لازم يبقى مميز — لو متاخد، جرّب رقم جنبه زي islam2 أو islam10. واللي هيظهر جوه التطبيق هو اسمك بس.</p>
+        </div>
+        <div>
+          <label for="r-password">كلمة السر</label>
+          <input type="password" id="r-password" name="password" autocomplete="new-password" required>
+        </div>
+        <p id="register-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <p id="register-suggest" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">اعمل الحساب</button>
+      </form>
+      <p class="muted">بعد ما تعمل الحساب، الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها تدخل بنفس اسم المستخدم وكلمة السر.</p>
     </section>
 
     <!-- ===== Home / dashboard ===== -->
@@ -110,7 +120,7 @@
         <button type="button" class="home-btn" data-goto="reports">
           <span class="ico">💰</span><span class="label" data-ui-key="reports_label">حساب اليوم والتقارير</span><span class="sub">كسبت كام؟ وناقص إيه؟</span>
         </button>
-        <button type="button" class="home-btn" data-goto="costs">
+        <button type="button" class="home-btn" data-goto="costs" id="home-costs-btn">
           <span class="ico">🛣️</span><span class="label" data-ui-key="costs_label">تكاليفي</span><span class="sub">مشوار • بنزين • صيانة</span>
         </button>
         <button type="button" class="home-btn" data-goto="assign" id="home-assign-btn">
@@ -361,15 +371,17 @@
     <section class="screen" data-screen="users" id="screen-users" aria-label="المناديب والمستخدمين">
       <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
       <h2>👥 المناديب والمستخدمين</h2>
-      <p class="muted" id="users-note">شجرة الأدمن: الأدمن الرئيسي يشوف الكل، الأدمن الفرعي يشوف اللي تحته بس، والمندوب العادي يشوف الجزء بتاعه بس.</p>
+      <p class="muted" id="users-note">كل واحد بيشوف شغله وشغل اللي تحته بس — والأدمن (إسلام) شايف الكل.</p>
+      <div id="users-pending"></div>
       <div id="users-tree"></div>
       <button type="button" class="btn btn-block" data-goto="user-add" id="users-add-btn">➕ اعمل حساب جديد</button>
     </section>
 
-    <!-- ===== Add user ===== -->
+    <!-- ===== Add user under me: اسم + اسم مستخدم + كلمة سر بس ===== -->
     <section class="screen" data-screen="user-add" id="screen-user-add" aria-label="عمل حساب جديد">
       <button type="button" class="back-link" data-goto="users">← رجوع للمستخدمين</button>
-      <h2>اعمل حساب جديد</h2>
+      <h2>اعمل حساب جديد لحد تحتك</h2>
+      <p class="muted">أي حد يقدر يضيف حد تحته ويديله شغل. 3 حاجات بس: الاسم واسم المستخدم وكلمة السر — من غير إيميل ولا أي حاجة.</p>
       <form id="user-form" class="card" novalidate>
         <div>
           <label for="u-name">الاسم</label>
@@ -378,36 +390,14 @@
         <div>
           <label for="u-username">اسم المستخدم</label>
           <input type="text" id="u-username" name="username" autocomplete="username" required>
+          <p class="field-note">اسم المستخدم لازم يبقى مميز — لو متاخد، جرّب رقم جنبه زي omar2 أو omar10.</p>
         </div>
         <div>
           <label for="u-password">كلمة السر</label>
           <input type="password" id="u-password" name="password" autocomplete="new-password" required>
         </div>
-        <div>
-          <label for="u-phone">التليفون (اختياري)</label>
-          <input type="tel" id="u-phone" name="phone" placeholder="01xxxxxxxxx" inputmode="tel">
-        </div>
-        <div>
-          <label for="u-role">الدور</label>
-          <select id="u-role" name="role">
-            <option value="courier">🚴 مندوب عادي</option>
-            <option value="sub_admin">👤 أدمن فرعي</option>
-            <option value="main_admin">👑 أدمن رئيسي (للأدمن الرئيسي بس)</option>
-          </select>
-        </div>
-        <div>
-          <label for="u-parent">تحت مين في الشجرة؟</label>
-          <select id="u-parent" name="parent"></select>
-          <p class="field-note">الأدمن الفرعي بيشوف بس المستخدمين اللي تحته. المندوب العادي بيشوف طروده بس.</p>
-        </div>
-        <div>
-          <label for="u-vehicle">بيلف بإيه؟</label>
-          <select id="u-vehicle" name="vehicle">
-            <option value="motorcycle">🏍️ موتوسيكل</option>
-            <option value="car">🚗 عربية</option>
-          </select>
-        </div>
         <p id="user-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <p id="user-suggest" class="form-msg" role="status" aria-live="polite"></p>
         <button type="submit" class="btn btn-block">💾 اعمل الحساب</button>
       </form>
     </section>
@@ -658,6 +648,26 @@
         <div id="account-info"></div>
         <button type="button" class="btn btn-secondary btn-block" id="logout-btn">🚪 تسجيل خروج</button>
       </div>
+      <div class="card">
+        <h3>🔑 غيّر كلمة السر</h3>
+        <p class="muted">غيّر كلمة السر بتاعتك بنفسك في أي وقت.</p>
+        <form id="password-form" novalidate>
+          <div>
+            <label for="pw-current">كلمة السر الحالية</label>
+            <input type="password" id="pw-current" name="current" autocomplete="current-password" required>
+          </div>
+          <div>
+            <label for="pw-new">كلمة السر الجديدة</label>
+            <input type="password" id="pw-new" name="new" autocomplete="new-password" required>
+          </div>
+          <div>
+            <label for="pw-confirm">أكّد كلمة السر الجديدة</label>
+            <input type="password" id="pw-confirm" name="confirm" autocomplete="new-password" required>
+          </div>
+          <p id="password-msg" class="form-msg" role="status" aria-live="polite"></p>
+          <button type="submit" class="btn btn-block">💾 غيّر كلمة السر</button>
+        </form>
+      </div>
       <div class="card" id="edit-ui-card" hidden>
         <h3>✏️ تعديل الواجهة (للأدمن الرئيسي بس)</h3>
         <p class="muted">غيّر كتابات التطبيق — اسم التطبيق، عناوين الشاشات، أزرار الواجهة، وأسباب الرفض الخمسة.</p>
@@ -681,7 +691,7 @@
     <button type="button" data-goto="home" class="active" aria-label="الرئيسية"><span class="ico">🏠</span>الرئيسية</button>
     <button type="button" data-goto="shipments" aria-label="شحنات اليوم"><span class="ico">📦</span>شحنات اليوم</button>
     <button type="button" data-goto="pending" aria-label="الحاجات المعلقة"><span class="ico">⏳</span>معلّق</button>
-    <button type="button" data-goto="parcel-add" aria-label="طرد جديد"><span class="ico">➕</span>طرد جديد</button>
+    <button type="button" data-goto="parcel-add" id="nav-parcel-add" aria-label="طرد جديد"><span class="ico">➕</span>طرد جديد</button>
     <button type="button" data-goto="reports" aria-label="حساب اليوم"><span class="ico">💰</span>حساب اليوم</button>
   </nav>
 

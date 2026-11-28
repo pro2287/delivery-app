@@ -412,6 +412,23 @@ table.report tr.total td { font-weight: 900; font-size: 19px; background: #fff; 
 .reason-btn[aria-pressed="true"] { background: #fff; border: 3px solid var(--danger); color: #7f1d1d; }
 .reason-btn.other { grid-column: 1 / -1; min-height: 60px; flex-direction: row; gap: 8px; }
 
+/* ---------- Landing page: app name + illustration + 2 buttons only ---------- */
+.landing-hero {
+  text-align: center;
+  padding: 40px 8px 16px;
+}
+.landing-logo {
+  width: 120px;
+  height: 120px;
+  border-radius: 28px;
+  background: #fff;
+  box-shadow: var(--shadow);
+}
+.landing-hero h2 { font-size: 32px; margin: 16px 0 4px; }
+.landing-hero .muted { font-size: 18px; }
+.landing-illustration { font-size: 56px; line-height: 1.2; margin: 8px 0 24px; letter-spacing: 8px; }
+.landing-hero .btn { max-width: 420px; margin-left: auto; margin-right: auto; }
+
 /* ---------- Misc ---------- */
 .empty-state { text-align: center; color: var(--muted); padding: 24px 8px; font-size: 18px; }
 .tree { margin-right: 12px; border-right: 3px solid var(--border); padding-right: 12px; }

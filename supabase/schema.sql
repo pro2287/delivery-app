@@ -22,12 +22,23 @@
 --     على parent_id و assigned_to و status عشان القوائم تفضل سريعة.
 -- ============================================================
 
--- ---------- المستخدمون (شجرة الأدمن) ----------
--- role: 'main_admin' أو 'sub_admin' أو 'courier'
--- parent_id: مين اللي أنشأ / اللي فوقه في الشجرة.
---   الأدمن الرئيسي parent_id = NULL، الأدمن الفرعي parent_id = الأدمن
---   الرئيسي (أو أدمن فرعي أعلى)، والمندوب العادي parent_id = الأدمن
---   (رئيسي أو فرعي) اللي بيوزّع عليه.
+-- ---------- المستخدمون (أدمن واحد + مستخدمين) ----------
+-- النموذج النهائي (28 نوفمبر 2026): إسلام هو الأدمن الوحيد
+-- (role = 'main_admin')، والباقي كلهم مستخدمين عاديين
+-- (role = 'courier') — مفيش "أدمن فرعي" ولا اختيار دور عند
+-- التسجيل. كل مستخدم يقدر يضيف مستخدم تحته (parent_id = اللي
+-- ضافه)، وبيشوف شغله وشغل اللي تحته بس. الأدمن بيشوف الكل.
+-- role = 'sub_admin' موجود في القيد بس للتوافق مع بيانات قديمة،
+-- ومفيش كود جديد بينشئه.
+-- parent_id: مين اللي ضافه / اللي فوقه في الشجرة.
+--   الأدمن parent_id = NULL، والمستخدم اللي عمل حساب بنفسه من
+--   برّه parent_id = NULL لحد ما الأدمن يفعّله ويحطه تحت حد.
+-- active: الحساب مفعّل ولا لسه مستني التفعيل — اللي بيعمل حساب
+--   بنفسه من برّه بيتعمل active = false لحد ما الأدمن يفعّله.
+--   اللي بيتضاف من جوه التطبيق بيتعمل مفعّل على طول.
+-- اللي بيظهر جوه التطبيق هو display_name بس (الاسم) — مش
+-- username. وusername لازم يبقى مميز (لو متاخد، جرّب رقم جنبه
+-- زي islam2 أو islam10).
 create table if not exists users (
   id uuid primary key default gen_random_uuid(),
   username text unique not null,
@@ -38,6 +49,7 @@ create table if not exists users (
   parent_id uuid references users(id) on delete set null,
   phone text,
   vehicle_type text default 'motorcycle' check (vehicle_type in ('motorcycle', 'car')),
+  active boolean not null default true,
   created_at timestamptz not null default now()
 );
 
@@ -235,6 +247,7 @@ create policy "dev: allow all on app_settings" on app_settings for all using (tr
 -- alter table parcels add column if not exists delivery_date date;
 -- alter table delivery_events add column if not exists rejection_reason text;
 -- alter table delivery_events add column if not exists rejection_custom text;
+-- alter table users add column if not exists active boolean not null default true;
 
 -- فهارس للأداء (مهمة مع 500 مستخدم)
 create index if not exists idx_users_parent_id    on users(parent_id);

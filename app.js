@@ -7,8 +7,12 @@
    - ده مش تطبيق شركة ولا تطبيق عميل: مفيش عميل بيكتب حاجة هنا.
      المندوب هو اللي بيسجل الطرود وبيعلّم عليها بنفسه، لنفسه
      وللمشرف/الأدمن بتاعه.
-   - شجرة الأدمن: main_admin يشوف الكل، sub_admin يشوف اللي
-     تحته بس، courier يشوف طروده بس.
+   - الحسابات: إسلام هو الأدمن الوحيد (بيتعمل لوحده أول مرة،
+     islam / islam — وغيّر كلمة السر من الإعدادات)، والباقي
+     مستخدمين عاديين من غير اختيار دور عند التسجيل. كل مستخدم
+     يقدر يضيف مستخدم تحته، وبيشوف شغله وشغل اللي تحته بس.
+     الأدمن بيشوف الكل. اللي بيظهر في التطبيق هو الاسم بس
+     (مش اسم المستخدم).
    - كلمات السر بتتخزن كهاش SHA-256 — ده حل تجريبي (demo-grade)
      بس، والمصادقة الحقيقية بتيجي من Supabase Auth لما يتوصل.
    - GPS: التتبع شغال والمشوار مفتوح بس (foreground). الـ PWA
@@ -218,7 +222,11 @@
   function getSessionId() { try { return localStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; } }
   function setSessionId(id) { try { if (id) localStorage.setItem(SESSION_KEY, id); else localStorage.removeItem(SESSION_KEY); } catch (e) {} }
 
-  var ROLE_LABEL = { main_admin: '👑 أدمن رئيسي', sub_admin: '👤 أدمن فرعي', courier: '🚴 مندوب' };
+  var ROLE_LABEL = { main_admin: 'الأدمن', courier: '' };
+  // النموذج النهائي للحسابات (28 نوفمبر 2026): إسلام هو الأدمن
+  // الوحيد، والباقي كلهم مستخدمين عاديين — مفيش "أدمن فرعي" ولا
+  // اختيار دور عند التسجيل. كل مستخدم يقدر يضيف مستخدم تحته،
+  // وبيشوف شغله وشغل اللي تحته بس. الأدمن بيشوف الكل.
   var STATUS_LABEL = {
     pending: 'مستلم', assigned: 'متوزع', delivered: 'اتسلم ✓', failed: 'فشل ✗',
     rejected: 'مرفوضة ✗',
@@ -283,6 +291,8 @@
     document.title = uiText.app_name;
     var nameEl = $('#app-name'); if (nameEl) nameEl.textContent = uiText.app_name;
     var tagEl = $('#app-tagline'); if (tagEl) tagEl.textContent = uiText.tagline;
+    var lName = $('#landing-name'); if (lName) lName.textContent = uiText.app_name;
+    var lTag = $('#landing-tagline'); if (lTag) lTag.textContent = uiText.tagline;
     $$('[data-ui-key]').forEach(function (el) {
       var k = el.dataset.uiKey;
       if (uiText[k]) el.textContent = uiText[k];
@@ -311,7 +321,9 @@
   var MAINT_CATS = ['oil', 'tyre', 'repair', 'service'];
   var OTHER_CATS = ['toll', 'parking', 'phone', 'other'];
 
-  /* ---------- شجرة الأدمن: مين يشوف مين ---------- */
+  /* ---------- شجرة المستخدمين: مين يشوف مين ----------
+     الأدمن الوحيد (إسلام) بيشوف الكل. أي مستخدم تاني بيشوف
+     شغله وشغل المستخدمين اللي تحته بس (من الشجرة). */
   function descendantsOf(users, rootId) {
     var out = [rootId], queue = [rootId];
     while (queue.length) {
@@ -323,8 +335,7 @@
   function visibleUserIds(me, users) {
     if (!me) return [];
     if (me.role === 'main_admin') return users.map(function (u) { return u.id; });
-    if (me.role === 'sub_admin') return descendantsOf(users, me.id);
-    return [me.id];
+    return descendantsOf(users, me.id); // أنا + اللي تحتي
   }
   function visibleParcels(me, users, parcels) {
     if (!me) return [];
@@ -334,13 +345,13 @@
       return ids.indexOf(p.assigned_to) !== -1 || ids.indexOf(p.created_by) !== -1 || ids.indexOf(p.handed_to) !== -1;
     });
   }
+  // أي مستخدم مسجّل دخول يقدر يعمل حساب لحد تحته — مفيش دور
+  // بيتختار عند التسجيل، والفرق بس في اللي بيعمله (بيوصّل
+  // بنفسه ولا بيسلّم للي تحته)، مش في لافتة على الحساب.
   function canCreateRole(me, role) {
-    if (!me) return false;
-    if (me.role === 'main_admin') return true;
-    if (me.role === 'sub_admin') return role === 'courier';
-    return false;
+    return !!me;
   }
-  function canAssign(me) { return !!me && (me.role === 'main_admin' || me.role === 'sub_admin'); }
+  function canAssign(me) { return !!me; }
 
   /* ---------- إعدادات المركبة والتكاليف ---------- */
   var FUEL_PRICES = { '92': 22.25, '95': 24.00, '80': 20.75, 'diesel': 20.50 };
@@ -436,9 +447,20 @@
   var selectedAssign = {};
 
   function showScreen(name) {
+    // الأدمن مشرف بس: شاشات التوصيل والمركبة والتكاليف مش بتاعته
+    if (currentUser && currentUser.role === 'main_admin' &&
+        ['costs', 'trip', 'fuel', 'expenses', 'vehicle', 'scan', 'parcel-add'].indexOf(name) !== -1) {
+      name = 'home';
+    }
+    // من غير دخول: الصفحة الرئيسية والتسجيل وإنشاء الحساب بس
+    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings'].indexOf(name) !== -1) {
+      name = 'landing';
+    }
     currentScreen = name;
     $$('.screen').forEach(function (s) { s.classList.toggle('active', s.dataset.screen === name); });
     $$('.bottom-nav button').forEach(function (b) { b.classList.toggle('active', b.dataset.goto === name); });
+    var nav = $('.bottom-nav');
+    if (nav) nav.style.display = (currentUser && ['landing', 'login', 'register'].indexOf(name) === -1) ? '' : 'none';
     window.scrollTo(0, 0);
     stopScan();
     if (name === 'home') renderHome();
@@ -487,7 +509,7 @@
   // الأعمدة المسموح مزامنتها لكل جدول في Supabase (مطابقة لـ supabase/schema.sql).
   // أي حقل محلي زيادة (مثل _route_order) مبيتبعتش عشان الـ upsert ميفشلش.
   var SYNC_COLUMNS = {
-    users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'created_at'],
+    users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'active', 'created_at'],
     parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'lat', 'lng', 'parcel_value', 'cod_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
     assignments: ['id', 'parcel_id', 'from_user_id', 'to_user_id', 'assigned_at'],
     events: ['id', 'parcel_id', 'user_id', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'cod_collected', 'note', 'photo_data', 'lat', 'lng', 'event_at', 'synced_at'],
@@ -647,15 +669,29 @@
     return dbGet('users', sid).then(function (u) { currentUser = u; return u; });
   }
 
-  function boot() {
-    return loadUiText().then(function () {
-      return dbGetAll('users').then(function (users) {
-      return loadCurrentUser().then(function (me) {
-        if (!users.length) { showScreen('setup'); updateSyncBadge(); return; }
-        if (!me) { showScreen('login'); updateSyncBadge(); return; }
-        showScreen('home'); updateSyncBadge();
+  /* ---------- حساب الأدمن الوحيد — بيتعمل مرة واحدة بس ----------
+     أول ما التطبيق يفتح وأول مرة ومفيش حسابات خالص، حساب الأدمن
+     (إسلام / islam) بيتعمل لوحده من غير أي خطوة من المستخدم —
+     اللي واقف عليه بس إنه يدخل ويغيّر كلمة السر من الإعدادات.
+     الأدمن مشرف بس: ما بيلفش بموتوسيكل ولا عربية ولا بيوصّل. */
+  function ensureMainAdmin() {
+    return dbGetAll('users').then(function (users) {
+      if (users.length) return users;
+      return createUserRecord({ name: 'إسلام', username: 'islam', password: 'islam', role: 'main_admin', vehicle: null, active: true }).then(function () {
+        return dbGetAll('users');
       });
     });
+  }
+
+  function boot() {
+    return loadUiText().then(function () {
+      return ensureMainAdmin().then(function (users) {
+        return loadCurrentUser().then(function (me) {
+          if (me) { showScreen('home'); updateSyncBadge(); return; }
+          // مش مسجّل دخول: الصفحة الرئيسية (الاسم + رسمة + زرارين بس)
+          showScreen('landing'); updateSyncBadge();
+        });
+      });
     });
   }
 
@@ -664,6 +700,7 @@
       var u = null;
       users.forEach(function (x) { if (x.username.toLowerCase() === String(username).trim().toLowerCase()) u = x; });
       if (!u) { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; return false; }
+      if (u.active === false) { msgEl.textContent = 'حسابك لسه متفعلش — الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها ادخل تاني.'; msgEl.className = 'form-msg err'; return false; }
       return hashPassword(password).then(function (h) {
         if (h !== u.password_hash) { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; return false; }
         setSessionId(u.id); currentUser = u;
@@ -673,12 +710,23 @@
     });
   }
 
+  /* اقتراح اسم مستخدم مميز لو الاسم متاخد: islam2، islam3… */
+  function suggestUsername(base, users) {
+    var taken = {};
+    users.forEach(function (u) { taken[u.username.toLowerCase()] = true; });
+    var b = String(base).trim().toLowerCase();
+    if (!taken[b]) return b;
+    for (var n = 2; n < 1000; n++) { if (!taken[b + n]) return b + n; }
+    return b + Date.now().toString().slice(-4);
+  }
+
   function createUserRecord(data) {
     return hashPassword(data.password).then(function (h) {
       var rec = {
         id: uid(), username: String(data.username).trim(), display_name: data.name,
         password_hash: h, role: data.role || 'courier', parent_id: data.parent_id || null,
-        phone: data.phone || '', vehicle_type: data.vehicle || 'motorcycle',
+        phone: data.phone || '', vehicle_type: (data.vehicle === null ? null : (data.vehicle || 'motorcycle')),
+        active: (data.active === undefined ? true : !!data.active),
         created_at: new Date().toISOString()
       };
       return saveRecord('users', rec).then(function () { return rec; });
@@ -690,7 +738,7 @@
     return dbGetAll('users').then(function (users) {
       if (users.length) { alert('فيه حسابات موجودة أصلًا — امسح كل البيانات من الإعدادات الأول لو عايز تبدأ بالتجريبي.'); return false; }
       var islam, omar, mohamed;
-      return createUserRecord({ name: 'إسلام', username: 'islam', password: 'islam123', role: 'main_admin', vehicle: 'motorcycle' })
+      return createUserRecord({ name: 'إسلام', username: 'islam', password: 'islam', role: 'main_admin', vehicle: null, active: true })
         .then(function (u) { islam = u; return createUserRecord({ name: 'عمر', username: 'omar', password: 'omar123', role: 'courier', parent_id: islam.id, vehicle: 'motorcycle' }); })
         .then(function (u) { omar = u; return createUserRecord({ name: 'محمد', username: 'mohamed', password: 'mohamed123', role: 'courier', parent_id: islam.id, vehicle: 'car' }); })
         .then(function (u) {
@@ -761,7 +809,7 @@
             return chain2;
           }).then(function () {
             setSessionId(islam.id); currentUser = islam;
-            alert('البيانات التجريبية جاهزة ✅\n\nدخول الأدمن: islam / islam123\nدخول عمر: omar / omar123\nدخول محمد: mohamed / mohamed123\n\nفيه 20 طرد: 10 لعمر و10 لمحمد، و3 من طرود عمر متعلمين "اتسلم".');
+            alert('البيانات التجريبية جاهزة ✅\n\nدخول الأدمن: islam / islam\nدخول عمر: omar / omar123\nدخول محمد: mohamed / mohamed123\n\nفيه 20 طرد: 10 لعمر و10 لمحمد، و3 من طرود عمر متعلمين "اتسلم".');
             showScreen('home');
             return true;
           });
@@ -769,14 +817,22 @@
     });
   }
 
-  /* ---------- الرئيسية (مختصرة: شحنات اليوم + معلّق + فلوس) ---------- */
+  /* ---------- الرئيسية (مختصرة: شحنات اليوم + معلّق + فلوس) ----------
+     الأدمن مشرف بس: شاشته للمتابعة (شحنات الكل، المعلّق، التقارير،
+     المستخدمين) — مفيش عنده مركبة ولا تكاليف ولا طرد جديد، ومش
+     مطلوب منه يوصّل حاجة. */
   function renderHome() {
     if (!currentUser) return;
     applyUiText();
+    var isAdmin = currentUser.role === 'main_admin';
     $('#home-hello').textContent = 'أهلاً بيك يا ' + currentUser.display_name;
-    $('#home-role').textContent = ROLE_LABEL[currentUser.role] + ' • ' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل');
-    var assignBtn = $('#home-assign-btn'); if (assignBtn) assignBtn.style.display = canAssign(currentUser) ? '' : 'none';
-    var usersBtn = $('#home-users-btn'); if (usersBtn) usersBtn.style.display = currentUser.role !== 'courier' ? '' : 'none';
+    $('#home-role').textContent = isAdmin
+      ? 'الأدمن — بتتابع كل الشغل، مش بتلف ولا بتوصّل'
+      : 'بتشوف شغلك وشغل اللي تحتك';
+    var assignBtn = $('#home-assign-btn'); if (assignBtn) assignBtn.style.display = '';
+    var usersBtn = $('#home-users-btn'); if (usersBtn) usersBtn.style.display = '';
+    var costsBtn = $('#home-costs-btn'); if (costsBtn) costsBtn.style.display = isAdmin ? 'none' : '';
+    var navAdd = $('#nav-parcel-add'); if (navAdd) navAdd.style.display = isAdmin ? 'none' : '';
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses')]).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2];
       var mine = visibleParcels(currentUser, users, parcels);
@@ -1120,23 +1176,17 @@
     }).catch(function () { status.textContent = 'مقدرتش أفتح الكاميرا — اتأكد من الإذن، أو اكتب الرقم يدوي.'; });
   }
 
-  /* ---------- توزيع الطرود (تسليم لمندوب فرعي) ---------- */
+  /* ---------- توزيع الطرود (تسليم لمستخدم تحتك) ----------
+     أي مستخدم يقدر يسلّم طرود للي تحته — مش للأدمن بس. */
   function renderAssign() {
     if (!currentUser) return;
-    if (!canAssign(currentUser)) {
-      $('#assign-list').innerHTML = '';
-      $('#assign-empty').textContent = 'التوزيع للأدمن (رئيسي أو فرعي) بس — انت مندوب عادي، طرودك بتظهر لك في «طرودي».';
-      $('#assign-empty').style.display = '';
-      $('#assign-btn').disabled = true;
-      return;
-    }
     $('#assign-btn').disabled = false;
     Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
       var users = all[0], parcels = all[1];
       var ids = visibleUserIds(currentUser, users);
       var targets = users.filter(function (u) { return ids.indexOf(u.id) !== -1 && u.id !== currentUser.id; });
       var sel = $('#assign-to');
-      sel.innerHTML = targets.map(function (u) { return '<option value="' + u.id + '">' + esc(u.display_name) + ' — ' + ROLE_LABEL[u.role] + '</option>'; }).join('') || '<option value="">مفيش حد تحتك لسه — اعمل حساب مندوب الأول</option>';
+      sel.innerHTML = targets.map(function (u) { return '<option value="' + u.id + '">' + esc(u.display_name) + '</option>'; }).join('') || '<option value="">مفيش حد تحتك لسه — اعمل حساب لحد تحتك الأول</option>';
       var mine = visibleParcels(currentUser, users, parcels).filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
       $('#assign-count').textContent = 'اختار من الطرود الجاهزة (' + mine.length + ') — اللي متعلم عليه هيتسلم للمندوب المختار.';
       var ul = $('#assign-list');
@@ -1155,7 +1205,11 @@
     });
   }
 
-  /* ---------- المستخدمون / الشجرة ---------- */
+  /* ---------- المستخدمون / الشجرة ----------
+     اللي بيظهر جوه التطبيق هو الاسم بس (مش اسم المستخدم) — مثلًا
+     "إسلام" بس، حتى لو اسم المستخدم islam2. الأدمن بيشوف الكل
+     وعدد الكل، وكل مستخدم بيشوف اللي تحته بس. الحسابات الجديدة
+     اللي اتعملت من برّه بتظهر للأدمن مستنية التفعيل. */
   function renderUsers() {
     if (!currentUser) return;
     dbGetAll('users').then(function (users) {
@@ -1164,39 +1218,69 @@
       var note = $('#users-note');
       if (note) {
         note.textContent = currentUser.role === 'main_admin'
-          ? 'شجرة الأدمن — انت الأدمن الرئيسي وشايف الكل: ' + users.length + ' مستخدم. الأدمن الفرعي يشوف اللي تحته بس، والمندوب العادي يشوف الجزء بتاعه بس.'
-          : 'شجرة الأدمن — انت شايف ' + visible.length + ' مستخدم من اللي تحتك. الأدمن الفرعي يشوف اللي تحته بس، والمندوب العادي يشوف الجزء بتاعه بس.';
+          ? 'انت الأدمن وشايف الكل: ' + users.length + ' مستخدم. كل واحد بيشوف شغله وشغل اللي تحته بس.'
+          : 'انت شايف ' + visible.length + ' من اللي تحتك — كل واحد بيشوف شغله وشغل اللي تحته بس.';
+      }
+      // حسابات جديدة مستنية التفعيل (للأدمن بس)
+      var pendingEl = $('#users-pending');
+      if (pendingEl) {
+        if (currentUser.role === 'main_admin') {
+          var pending = users.filter(function (u) { return u.active === false; });
+          if (pending.length) {
+            var parentOpts = users.filter(function (u) { return u.active !== false; }).map(function (u) {
+              return '<option value="' + u.id + '"' + (u.id === currentUser.id ? ' selected' : '') + '>' + esc(u.display_name) + '</option>';
+            }).join('');
+            pendingEl.innerHTML = '<div class="card"><h3>⏳ حسابات جديدة مستنية التفعيل (' + pending.length + ')</h3>' +
+              '<p class="muted">دول عملوا حساب بنفسهم من برّه — فعّلهم وحط كل واحد تحت حد.</p>' +
+              pending.map(function (u) {
+                return '<div class="kv"><span>👤 ' + esc(u.display_name) + '</span>' +
+                  '<span><select data-activate-parent="' + u.id + '" style="min-height:44px;width:auto;display:inline-block">' + parentOpts + '</select> ' +
+                  '<button type="button" class="btn btn-green" data-activate-user="' + u.id + '" style="min-height:44px">فعّل</button></span></div>';
+              }).join('') + '</div>';
+            $$('#users-pending [data-activate-user]').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                var uid = btn.dataset.activateUser;
+                var sel = $('#users-pending [data-activate-parent="' + uid + '"]');
+                dbGet('users', uid).then(function (u) {
+                  if (!u) return;
+                  u.active = true;
+                  if (sel && sel.value) u.parent_id = sel.value;
+                  u.updated_at = new Date().toISOString();
+                  return saveRecord('users', u);
+                }).then(function () { renderUsers(); });
+              });
+            });
+          } else {
+            pendingEl.innerHTML = '';
+          }
+        } else {
+          pendingEl.innerHTML = '';
+        }
       }
       var byParent = {};
-      visible.forEach(function (u) { var k = u.parent_id || 'root'; (byParent[k] = byParent[k] || []).push(u); });
+      visible.forEach(function (u) {
+        var k = u.parent_id || 'root';
+        // للي مش أدمن: الشجرة بتبدأ بيه هو (اللي فوقه مش ظاهر له أصلًا)
+        if (currentUser.role !== 'main_admin' && u.id === currentUser.id) k = 'root';
+        (byParent[k] = byParent[k] || []).push(u);
+      });
       function treeHtml(parentId, depth) {
         var kids = byParent[parentId] || [];
         if (!kids.length) return '';
         return '<ul class="list' + (depth ? ' tree' : '') + '">' + kids.map(function (u) {
           var me = u.id === currentUser.id ? ' (انت)' : '';
-          return '<li><div class="title">' + esc(u.display_name) + me + '</div>' +
-            '<div class="meta">' + ROLE_LABEL[u.role] + ' • @' + esc(u.username) + (u.phone ? ' • ' + esc(u.phone) : '') + ' • ' + (u.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</div>' +
+          return '<li><div class="title">' + esc(u.display_name) + me + (u.role === 'main_admin' ? ' • الأدمن' : '') + '</div>' +
             treeHtml(u.id, depth + 1) + '</li>';
         }).join('') + '</ul>';
       }
       $('#users-tree').innerHTML = treeHtml('root', 0) || '<p class="empty-state">مفيش مستخدمين ظاهرين لك.</p>';
-      $('#users-add-btn').style.display = canCreateRole(currentUser, 'courier') ? '' : 'none';
+      var addBtn = $('#users-add-btn'); if (addBtn) addBtn.style.display = '';
     });
   }
   function renderUserAdd() {
     if (!currentUser) return;
-    dbGetAll('users').then(function (users) {
-      var ids = visibleUserIds(currentUser, users);
-      var parents = users.filter(function (u) { return ids.indexOf(u.id) !== -1; });
-      var sel = $('#u-parent');
-      sel.innerHTML = parents.map(function (u) {
-        return '<option value="' + u.id + '"' + (u.id === currentUser.id ? ' selected' : '') + '>' + esc(u.display_name) + ' — ' + ROLE_LABEL[u.role] + '</option>';
-      }).join('');
-      var roleSel = $('#u-role');
-      if (currentUser.role === 'sub_admin') {
-        roleSel.innerHTML = '<option value="courier">🚴 مندوب عادي</option>';
-      }
-    });
+    var m = $('#user-msg'); if (m) { m.textContent = ''; m.className = 'form-msg'; }
+    var s = $('#user-suggest'); if (s) s.textContent = '';
   }
 
   /* ============================================================
@@ -1733,14 +1817,14 @@
       var countLine = '';
       if (currentUser.role === 'main_admin') {
         countLine = '<div class="kv"><span>عدد المستخدمين الكلي (الكل ظاهر لك)</span><b>' + users.length + ' مستخدم</b></div>';
-      } else if (currentUser.role === 'sub_admin') {
+      } else {
         countLine = '<div class="kv"><span>المستخدمين اللي تحتك</span><b>' + visibleUserIds(currentUser, users).length + ' مستخدم</b></div>';
       }
       $('#account-info').innerHTML =
         '<div class="kv"><span>الاسم</span><span>' + esc(currentUser.display_name) + '</span></div>' +
-        '<div class="kv"><span>اسم المستخدم</span><b>@' + esc(currentUser.username) + '</b></div>' +
-        '<div class="kv"><span>الدور</span><span>' + ROLE_LABEL[currentUser.role] + '</span></div>' +
-        '<div class="kv"><span>المركبة</span><span>' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</span></div>' +
+        '<div class="kv"><span>اسم المستخدم</span><b>' + esc(currentUser.username) + '</b></div>' +
+        '<div class="kv"><span>انت مين هنا</span><span>' + (currentUser.role === 'main_admin' ? 'الأدمن — بتتابع الكل' : 'مستخدم — بتشوف شغلك وشغل اللي تحتك') + '</span></div>' +
+        (currentUser.role === 'main_admin' ? '' : '<div class="kv"><span>المركبة</span><span>' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</span></div>') +
         countLine;
     });
     dbGetAll('outbox').then(function (items) {
@@ -1831,25 +1915,40 @@
      ربط النماذج والأزرار
      ============================================================ */
   function bindForms() {
-    // إعداد أول مرة
-    $('#setup-form').addEventListener('submit', function (e) {
-      e.preventDefault();
-      var msg = $('#setup-msg');
-      var name = $('#setup-name').value.trim(), username = $('#setup-username').value.trim(), pw = $('#setup-password').value;
-      if (!name || !username || pw.length < 4) { msg.textContent = 'املا الاسم واسم المستخدم، وكلمة السر 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
-      createUserRecord({ name: name, username: username, password: pw, role: 'main_admin', vehicle: $('#setup-vehicle').value }).then(function (u) {
-        setSessionId(u.id); currentUser = u;
-        msg.textContent = '✅ اتعمل حساب الأدمن الرئيسي — أهلاً بيك يا ' + name + '!'; msg.className = 'form-msg ok';
-        showScreen('home');
-      });
-    });
-    $('#demo-seed-btn').addEventListener('click', seedDemo);
+    // حساب الأدمن بيتعمل لوحده أول مرة (شوف ensureMainAdmin) —
+    // مفيش شاشة إعداد أول مرة، واللي واقف عليه بس إنه يغيّر كلمة السر.
     var ds2 = $('#demo-seed-btn-2'); if (ds2) ds2.addEventListener('click', seedDemo);
 
     // دخول
     $('#login-form').addEventListener('submit', function (e) {
       e.preventDefault();
       doLogin($('#login-username').value, $('#login-password').value, $('#login-msg'));
+    });
+
+    // إنشاء حساب جديد: الاسم + اسم المستخدم + كلمة السر بس — من غير إيميل
+    $('#register-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#register-msg'), sug = $('#register-suggest');
+      var name = $('#r-name').value.trim(), username = $('#r-username').value.trim(), pw = $('#r-password').value;
+      if (!name || !username || pw.length < 4) { msg.textContent = 'املا الاسم واسم المستخدم، وكلمة السر 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
+      dbGetAll('users').then(function (users) {
+        var dup = users.some(function (u) { return u.username.toLowerCase() === username.toLowerCase(); });
+        if (dup) {
+          var alt = suggestUsername(username, users);
+          msg.textContent = 'اسم المستخدم ده متاخد — جرّب واحد تاني.'; msg.className = 'form-msg err';
+          sug.innerHTML = 'متاح: <b>' + esc(alt) + '</b> — <button type="button" class="btn btn-secondary" id="register-use-suggest">استخدم ' + esc(alt) + '</button>';
+          var b = $('#register-use-suggest');
+          if (b) b.addEventListener('click', function () { $('#r-username').value = alt; sug.textContent = ''; msg.textContent = ''; });
+          return;
+        }
+        sug.textContent = '';
+        // الحساب الجديد بيستنى التفعيل: الأدمن بيفعّله ويحطه تحت حد
+        return createUserRecord({ name: name, username: username, password: pw, role: 'courier', parent_id: null, active: false }).then(function () {
+          msg.textContent = '✅ حسابك اتعمل يا ' + name + ' — استنى الأدمن (إسلام) يفعّله ويحطك تحت حد، وبعدها ادخل بنفس اسم المستخدم وكلمة السر.'; msg.className = 'form-msg ok';
+          e.target.reset();
+          setTimeout(function () { showScreen('landing'); }, 1500);
+        });
+      });
     });
 
     // إضافة طرد
@@ -1945,22 +2044,47 @@
       });
     });
 
-    // إضافة مستخدم
+    // إضافة مستخدم لحد تحتك: الاسم + اسم المستخدم + كلمة السر بس —
+    // بيتعمل مفعّل على طول وتحتك انت، من غير اختيار دور ولا إيميل.
     $('#user-form').addEventListener('submit', function (e) {
       e.preventDefault();
-      var msg = $('#user-msg');
+      var msg = $('#user-msg'), sug = $('#user-suggest');
       var name = $('#u-name').value.trim(), username = $('#u-username').value.trim(), pw = $('#u-password').value;
-      var role = $('#u-role').value, parent = $('#u-parent').value;
       if (!name || !username || pw.length < 4) { msg.textContent = 'املا الاسم واسم المستخدم، وكلمة السر 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
-      if (!canCreateRole(currentUser, role)) { msg.textContent = 'مش مسموح لك تعمل الدور ده.'; msg.className = 'form-msg err'; return; }
-      if (role === 'sub_admin' && currentUser.role !== 'main_admin') { msg.textContent = 'الأدمن الفرعي بيعمله الأدمن الرئيسي بس.'; msg.className = 'form-msg err'; return; }
       dbGetAll('users').then(function (users) {
         var dup = users.some(function (u) { return u.username.toLowerCase() === username.toLowerCase(); });
-        if (dup) { msg.textContent = 'اسم المستخدم ده موجود أصلًا — اختار واحد تاني.'; msg.className = 'form-msg err'; return; }
-        return createUserRecord({ name: name, username: username, password: pw, role: role, parent_id: parent || currentUser.id, phone: $('#u-phone').value.trim(), vehicle: $('#u-vehicle').value }).then(function () {
-          msg.textContent = '✅ الحساب اتعمل — بعت اسم المستخدم وكلمة السر للمندوب.'; msg.className = 'form-msg ok';
+        if (dup) {
+          var alt = suggestUsername(username, users);
+          msg.textContent = 'اسم المستخدم ده موجود أصلًا — اختار واحد تاني.'; msg.className = 'form-msg err';
+          sug.innerHTML = 'متاح: <b>' + esc(alt) + '</b> — <button type="button" class="btn btn-secondary" id="user-use-suggest">استخدم ' + esc(alt) + '</button>';
+          var b = $('#user-use-suggest');
+          if (b) b.addEventListener('click', function () { $('#u-username').value = alt; sug.textContent = ''; msg.textContent = ''; });
+          return;
+        }
+        sug.textContent = '';
+        return createUserRecord({ name: name, username: username, password: pw, role: 'courier', parent_id: currentUser.id, active: true }).then(function () {
+          msg.textContent = '✅ الحساب اتعمل — بعت اسم المستخدم وكلمة السر للشخص ده.'; msg.className = 'form-msg ok';
           e.target.reset();
           setTimeout(function () { showScreen('users'); }, 700);
+        });
+      });
+    });
+
+    // غيّر كلمة السر (للي مسجّل دخول — الأدمن وغيره)
+    $('#password-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = $('#password-msg');
+      var cur = $('#pw-current').value, nw = $('#pw-new').value, cf = $('#pw-confirm').value;
+      if (!cur || nw.length < 4) { msg.textContent = 'كلمة السر الجديدة 4 حروف على الأقل.'; msg.className = 'form-msg err'; return; }
+      if (nw !== cf) { msg.textContent = 'تأكيد كلمة السر مش مطابق للجديدة.'; msg.className = 'form-msg err'; return; }
+      hashPassword(cur).then(function (h) {
+        if (h !== currentUser.password_hash) { msg.textContent = 'كلمة السر الحالية غلط.'; msg.className = 'form-msg err'; return; }
+        return hashPassword(nw).then(function (nh) {
+          currentUser.password_hash = nh;
+          return saveRecord('users', currentUser).then(function () {
+            msg.textContent = '✅ كلمة السر اتغيّرت — دخّل بيها المرة الجاية.'; msg.className = 'form-msg ok';
+            e.target.reset();
+          });
         });
       });
     });
@@ -2111,7 +2235,7 @@
     $('#sync-status').addEventListener('click', function () { syncOutbox().then(function () { updateSyncBadge(); }); });
     $('#logout-btn').addEventListener('click', function () {
       setSessionId(''); currentUser = null; stopScan();
-      showScreen('login');
+      showScreen('landing');
     });
     $('#export-csv-btn').addEventListener('click', exportCSV);
     $('#reset-demo-btn').addEventListener('click', function () {
@@ -2119,7 +2243,7 @@
       dbClearAll().then(function () {
         setSessionId(''); currentUser = null;
         alert('اتمسح كل حاجة — هتبدأ من الأول.');
-        showScreen('setup');
+        ensureMainAdmin().then(function () { showScreen('landing'); });
       });
     });
   }
