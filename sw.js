@@ -1,12 +1,12 @@
 /* دليفري المندوب — Service Worker
    Cache-first for the app shell, network-first for everything else.
-   Cache name: delivery-courier-v4 (ارفع الرقم مع كل تعديل عشان
+   Cache name: delivery-courier-v5 (ارفع الرقم مع كل تعديل عشان
    النسخة القديمة متفضلش عايشة عند اللي معاهم اللينك).
    Registration is done from app.js, وبيفحص وجود تحديث على كل
    فتحة وكل 5 دقائق، وبيظهر بانر "تحديث جديد — حدّث" بدل ما
    يفضل ساكت يخدم نسخة قديمة أيام. */
 
-const CACHE_NAME = 'delivery-courier-v4';
+const CACHE_NAME = 'delivery-courier-v5';
 
 const APP_SHELL = [
   './',

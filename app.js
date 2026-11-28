@@ -2195,7 +2195,6 @@
     $('#v-type').addEventListener('change', function () {
       var vt = $('#v-type').value;
       var kml = $('#v-kml');
-      if (!kml.value) kml.placeholder = vt === 'car' ? 'عربية صغيرة: 15' : 'موتوسيكل: 30';
     });
     $('#v-fuel-type').addEventListener('change', function () {
       var p = $('#v-price');

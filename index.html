@@ -86,12 +86,12 @@
       <form id="register-form" class="card" novalidate>
         <div>
           <label for="r-name">الاسم</label>
-          <input type="text" id="r-name" name="name" placeholder="مثال: إسلام" required>
+          <input type="text" id="r-name" name="name" required>
         </div>
         <div>
           <label for="r-username">اسم المستخدم</label>
-          <input type="text" id="r-username" name="username" autocomplete="username" placeholder="مثال: islam" required>
-          <p class="field-note">اسم المستخدم لازم يبقى مميز — لو متاخد، جرّب رقم جنبه زي islam2 أو islam10. واللي هيظهر جوه التطبيق هو اسمك بس.</p>
+          <input type="text" id="r-username" name="username" autocomplete="username" required>
+          <p class="field-note">اسم المستخدم لازم يبقى مميز — لو متاخد، ضيف رقم جنبه. واللي هيظهر جوه التطبيق هو اسمك بس.</p>
         </div>
         <div>
           <label for="r-password">كلمة السر</label>
@@ -227,7 +227,7 @@
           </div>
           <div>
             <label for="p-awb">رقم الشحنة / الباركود (لو موجود)</label>
-            <input type="text" id="p-awb" name="awb" placeholder="مثال: AWB123456" inputmode="text">
+            <input type="text" id="p-awb" name="awb" inputmode="text">
           </div>
         </div>
         <div>
@@ -244,16 +244,16 @@
         </div>
         <div>
           <label for="p-landmark">العلامة المميزة (مهمة جدًا في مصر)</label>
-          <input type="text" id="p-landmark" name="landmark" placeholder="مثال: جنب الجامع، قدام الصيدلية…">
+          <input type="text" id="p-landmark" name="landmark">
         </div>
         <div class="row2">
           <div>
             <label for="p-district">المنطقة / الحي</label>
-            <input type="text" id="p-district" name="district" placeholder="مثال: مدينة نصر">
+            <input type="text" id="p-district" name="district">
           </div>
           <div>
             <label for="p-governorate">المحافظة</label>
-            <input type="text" id="p-governorate" name="governorate" placeholder="مثال: القاهرة">
+            <input type="text" id="p-governorate" name="governorate">
           </div>
         </div>
         <div class="row2">
@@ -303,12 +303,12 @@
           <div class="reason-grid" id="pd-reason-grid" role="group" aria-label="سبب الرفض"></div>
           <div id="pd-reason-custom-wrap" hidden>
             <label for="pd-reason-custom">اكتب السبب بنفسك</label>
-            <input type="text" id="pd-reason-custom" name="reason-custom" placeholder="مثال: العميل طلب تغيير المنتج">
+            <input type="text" id="pd-reason-custom" name="reason-custom">
           </div>
         </div>
         <div>
           <label for="pd-note">ملاحظة (اختياري)</label>
-          <input type="text" id="pd-note" name="note" placeholder="مثال: كلمته وهيستلم بكرة">
+          <input type="text" id="pd-note" name="note">
         </div>
         <div>
           <label for="pd-photo">صورة إثبات التسليم (اختياري — بتتضغط وتتحفظ على موبايلك)</label>
@@ -385,7 +385,7 @@
       <form id="user-form" class="card" novalidate>
         <div>
           <label for="u-name">الاسم</label>
-          <input type="text" id="u-name" name="name" placeholder="مثال: عمر" required>
+          <input type="text" id="u-name" name="name" required>
         </div>
         <div>
           <label for="u-username">اسم المستخدم</label>
@@ -430,7 +430,7 @@
         </div>
         <div>
           <label for="trip-manual-km">أو المسافة يدوي (كم)</label>
-          <input type="number" id="trip-manual-km" name="manual-km" min="0" step="0.1" inputmode="decimal" placeholder="مثال: 80">
+          <input type="number" id="trip-manual-km" name="manual-km" min="0" step="0.1" inputmode="decimal">
         </div>
         <p class="field-note">الأولوية: GPS (لو متاح) ← فرق العداد ← إدخال يدوي ← المسافة المخططة. ومصدر المسافة بيظهر في التقرير عشان الرقم يبقى قابل للمراجعة.</p>
         <p id="trip-msg" class="form-msg" role="status" aria-live="polite"></p>
@@ -453,11 +453,11 @@
         <div class="row2">
           <div>
             <label for="f-litres">اللترات</label>
-            <input type="number" id="f-litres" name="litres" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 5">
+            <input type="number" id="f-litres" name="litres" min="0" step="0.01" inputmode="decimal">
           </div>
           <div>
             <label for="f-amount">المبلغ المدفوع (جنيه)</label>
-            <input type="number" id="f-amount" name="amount" min="0" step="1" inputmode="numeric" placeholder="مثال: 111">
+            <input type="number" id="f-amount" name="amount" min="0" step="1" inputmode="numeric">
           </div>
         </div>
         <div class="row2">
@@ -513,7 +513,7 @@
         </div>
         <div>
           <label for="e-note">ملاحظة (اختياري)</label>
-          <input type="text" id="e-note" name="note" placeholder="مثال: تغيير زيت، تسليم فلوس لعمر…">
+          <input type="text" id="e-note" name="note">
         </div>
         <div>
           <label for="e-date">التاريخ</label>
@@ -576,21 +576,21 @@
         <div class="row2">
           <div>
             <label for="v-purchase">سعر الشراء (جنيه)</label>
-            <input type="number" id="v-purchase" name="purchase" min="0" step="1" inputmode="numeric" placeholder="مثال: 60000">
+            <input type="number" id="v-purchase" name="purchase" min="0" step="1" inputmode="numeric">
           </div>
           <div>
             <label for="v-resale">سعر البيع المتوقع (جنيه)</label>
-            <input type="number" id="v-resale" name="resale" min="0" step="1" inputmode="numeric" placeholder="مثال: 15000">
+            <input type="number" id="v-resale" name="resale" min="0" step="1" inputmode="numeric">
           </div>
         </div>
         <div class="row2">
           <div>
             <label for="v-lifetime">العمر المتوقع (كم)</label>
-            <input type="number" id="v-lifetime" name="lifetime" min="0" step="1" inputmode="numeric" placeholder="مثال: 60000">
+            <input type="number" id="v-lifetime" name="lifetime" min="0" step="1" inputmode="numeric">
           </div>
           <div>
             <label for="v-monthly-dep">أو: الإهلاك الشهري (جنيه/شهر)</label>
-            <input type="number" id="v-monthly-dep" name="monthly-dep" min="0" step="1" inputmode="numeric" placeholder="مثال: 1000">
+            <input type="number" id="v-monthly-dep" name="monthly-dep" min="0" step="1" inputmode="numeric">
           </div>
         </div>
         <p id="vehicle-msg" class="form-msg" role="status" aria-live="polite"></p>
