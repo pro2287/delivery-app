@@ -1,15 +1,15 @@
 /* مندوب — Service Worker
    Cache-first for the app shell, network-first for everything else.
-   Cache name: delivery-courier-v22 (ارفع الرقم مع كل تعديل عشان
+   Cache name: delivery-courier-v23 (ارفع الرقم مع كل تعديل عشان
    النسخة القديمة متفضلش عايشة عند اللي معاهم اللينك).
-   ملحوظة (بند 72): رقم العرض للمستخدم (1.20) مفصول عن اسم الكاش
+   ملحوظة (بند 72): رقم العرض للمستخدم (1.22) مفصول عن اسم الكاش
    ده — الكاش رقم داخلي بس، والعرض بيتحسب من APP_MAJOR/APP_MINOR
    في app.js.
    Registration is done from app.js, وبيفحص وجود تحديث على كل
    فتحة وكل 5 دقائق، وبيظهر بانر "تحديث جديد — حدّث" بدل ما
    يفضل ساكت يخدم نسخة قديمة أيام. */
 
-const CACHE_NAME = 'delivery-courier-v22';
+const CACHE_NAME = 'delivery-courier-v23';
 
 const APP_SHELL = [
   './',

@@ -129,8 +129,8 @@
      (نفس نمط محصولي، مخازن مختلفة)
      ============================================================ */
   var DB_NAME = 'delivery-courier';
-  var DB_VERSION = 3; // v3: +مخزن customers (عملاء محفوظين)
-  var STORES = ['users', 'parcels', 'assignments', 'events', 'expenses', 'fuel', 'trips', 'settings', 'outbox', 'customers'];
+  var DB_VERSION = 4; // v4: +مخزن login_events (محاولات الدخول — جولة 14، بند 84)
+  var STORES = ['users', 'parcels', 'assignments', 'events', 'expenses', 'fuel', 'trips', 'settings', 'outbox', 'customers', 'login_events'];
   var LS_PREFIX = 'dc_ls_';
   var SESSION_KEY = 'dc_session_user_id';
 
@@ -361,15 +361,15 @@
      تتعامل كمعلقة عادية (في العدادات والفلترة والشارات)؛ واللي
      تاريخها لسه مجاش وتاريخ تأجيلها = اليوم المعروض تفضل مؤجلة. */
   /* ---------- رقم النسخة المعروض (بند 72) ----------
-     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.21.
-     - الـ MINOR بيزيد واحد مع كل جولة تعديلات (1.20، 1.21...).
+     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.22.
+     - الـ MINOR بيزيد واحد مع كل جولة تعديلات (1.20، 1.21، 1.22...).
      - بعد تعديلين-تلاتة، لما التطبيق يستقر، الـ MAJOR بيبقى 2
        والـ MINOR بيتصفّر (2.0)، وبعدها 2.1 و2.2 و2.3 وهكذا.
      - ده رقم عرض بس، ومفصول عن اسم الكاش الداخلي في sw.js
-       (delivery-courier-v22) — مفيش قاعدة إنه يطابق الكاش. */
+       (delivery-courier-v23) — مفيش قاعدة إنه يطابق الكاش. */
   var APP_MAJOR = 1;
-  var APP_MINOR = 21;
-  var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.21
+  var APP_MINOR = 22;
+  var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.22
   function parcelDisplayStatus(p, viewedDate) {
     // جولة 13 — بند 76: "مرتجع" مبقتش حالة — شحنة قديمة حالتها
     // 'returned' بتتعرض كمرفوضة (قضيتها مقفولة مرتجع للشركة).
@@ -510,12 +510,33 @@
     }
     return out;
   }
+  /* ---------- جولة 14 — بند 85: العملاء بقاعدة الشجرة زي الشحنات ----------
+     كل واحد يشوف عملاءه هو + عملاء اللي تحته بس؛ زميله (مثلاً محمود)
+     ميشوفش ولا يعدّل ولا يمسح عملاء غيره، والأدمن يشوف الكل.
+     العميل اللي ملوش created_by (قديم) ظاهر للكل زي الأول.
+     والعدّاد في "عملاء" لازم يساوي اللي في القايمة الظاهرة. */
+  function customerIsVisible(c, ids) {
+    return !c.created_by || ids.indexOf(c.created_by) !== -1;
+  }
+  function customerVisibleToMe(c) {
+    if (!c || !currentUser) return Promise.resolve(false);
+    if (isAdmin(currentUser)) return Promise.resolve(true);
+    if (!c.created_by) return Promise.resolve(true);
+    return dbGetAll('users').then(function (users) {
+      return visibleUserIds(currentUser, users).indexOf(c.created_by) !== -1;
+    });
+  }
   function upsertCustomer(c) {
     var phone = normalizePhone(c.phone || '');
     if (!phone) return Promise.resolve(null);
-    return dbGetAll('customers').then(function (all) {
+    return Promise.all([dbGetAll('users'), dbGetAll('customers')]).then(function (all) {
+      var ids = visibleUserIds(currentUser, all[0]);
+      var allC = all[1];
+      // المطابقة بالتليفون وسط عملائي الظاهرين بس — لو التليفون ده
+      // بتاع عميل زميل (مش ظاهر لي)، بيتعمل لي سجل جديد من غير
+      // ما يتعدّل سجل زميلي (جولة 14 — بند 85).
       var found = null;
-      all.forEach(function (x) { if (normalizePhone(x.phone) === phone) found = x; });
+      allC.forEach(function (x) { if (!found && normalizePhone(x.phone) === phone && customerIsVisible(x, ids)) found = x; });
       if (found) {
         found.name = c.name || found.name;
         found.district = c.district || found.district;
@@ -543,8 +564,13 @@
   function findCustomersByPhone(q) {
     var nq = normalizePhone(q || '');
     if (!nq) return Promise.resolve([]);
-    return dbGetAll('customers').then(function (all) {
-      return all.filter(function (c) { var p = normalizePhone(c.phone); return p && (p === nq || p.indexOf(nq) === 0 || nq.indexOf(p) === 0); });
+    return Promise.all([dbGetAll('users'), dbGetAll('customers')]).then(function (all) {
+      // الاقتراح في فورم الشحنة بيجيب عملائي الظاهرين بس (جولة 14 — بند 85)
+      var ids = visibleUserIds(currentUser, all[0]);
+      return all[1].filter(function (c) {
+        if (!customerIsVisible(c, ids)) return false;
+        var p = normalizePhone(c.phone); return p && (p === nq || p.indexOf(nq) === 0 || nq.indexOf(p) === 0);
+      });
     });
   }
   function fillParcelFormFromCustomer(c) {
@@ -589,15 +615,18 @@
     Promise.all([dbGetAll('users'), dbGetAll('customers'), dbGetAll('parcels')]).then(function (all) {
       var users = all[0], customers = all[1], parcels = all[2];
       var ids = visibleUserIds(currentUser, users);
-      var list = customers.filter(function (c) { return !c.created_by || ids.indexOf(c.created_by) !== -1; });
+      var list = customers.filter(function (c) { return customerIsVisible(c, ids); });
       list.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'ar'); });
       var q = customersSearch;
       if (q) list = list.filter(function (c) { return normalizeUsername([c.name, c.phone, c.address, villageLabel(c)].filter(Boolean).join(' ')).indexOf(normalizeUsername(q)) !== -1; });
+      // جولة 14 — بند 85: العدّاد = عدد القايمة الظاهرة بالظبط (مش الكل)،
+      // و"كام شحنة" لكل عميل بيعدّ شحناتي الظاهرة بس.
+      var mine = visibleParcels(currentUser, users, parcels);
       var countEl = $('#customers-count');
-      if (countEl) countEl.textContent = 'عندك ' + customers.length + ' عميل محفوظ.';
+      if (countEl) countEl.textContent = 'عندك ' + list.length + ' عميل محفوظ.';
       var ul = $('#customers-list');
       ul.innerHTML = list.map(function (c) {
-        var cnt = parcels.filter(function (p) { return normalizePhone(p.recipient_phone) === normalizePhone(c.phone); }).length;
+        var cnt = mine.filter(function (p) { return normalizePhone(p.recipient_phone) === normalizePhone(c.phone); }).length;
         return '<li data-customer-id="' + c.id + '" style="cursor:pointer">' +
           '<div class="title">' + esc(c.name || '—') + '</div>' +
           '<div class="meta">📞 ' + esc(c.phone || '—') + ' • ' + cnt + ' شحنة</div>' +
@@ -634,7 +663,7 @@
       $$('#customers-list [data-add-parcel-for]').forEach(function (btn) {
         btn.addEventListener('click', function (ev) {
           ev.stopPropagation();
-          var c = null; customers.forEach(function (x) { if (x.id === btn.dataset.addParcelFor) c = x; });
+          var c = null; list.forEach(function (x) { if (x.id === btn.dataset.addParcelFor) c = x; });
           if (!c) return;
           prefillCustomer = c;
           showScreen('parcel-add');
@@ -643,7 +672,7 @@
       $$('#customers-list [data-customer-report]').forEach(function (btn) {
         btn.addEventListener('click', function (ev) {
           ev.stopPropagation();
-          var c = null; customers.forEach(function (x) { if (x.id === btn.dataset.customerReport) c = x; });
+          var c = null; list.forEach(function (x) { if (x.id === btn.dataset.customerReport) c = x; });
           if (!c) return;
           currentCustomerReportId = c.id;
           showScreen('customer-report');
@@ -661,14 +690,25 @@
   function openCustomerEdit(customerId) {
     dbGet('customers', customerId).then(function (c) {
       if (!c) return;
-      editingCustomerId = c.id;
-      showScreen('customer-edit');
+      // جولة 14 — بند 85: زميل مينفعش يفتح تعديل عميل مش بتاعه
+      return customerVisibleToMe(c).then(function (ok) {
+        if (!ok) { alert('العميل ده مش بتاعك — مينفعش تعدّل عليه.'); return; }
+        editingCustomerId = c.id;
+        showScreen('customer-edit');
+      });
     });
   }
   function renderCustomerEdit() {
     if (!currentUser || !editingCustomerId) return;
     dbGet('customers', editingCustomerId).then(function (c) {
       if (!c) { showScreen('customers'); return; }
+      return customerVisibleToMe(c).then(function (ok) {
+        if (!ok) { showScreen('customers'); return; }
+        renderCustomerEditForm(c);
+      });
+    });
+  }
+  function renderCustomerEditForm(c) {
       var nm = $('#ce-name'); if (nm) nm.value = c.name || '';
       var ph = $('#ce-phone'); if (ph) ph.value = c.phone || '';
       var gv = $('#ce-governorate'); if (gv) gv.value = c.governorate || 'المنوفية';
@@ -689,7 +729,6 @@
       renderCustomerExtraAddresses(customerAddresses(c).slice(1));
       var msg = $('#customer-edit-msg'); if (msg) { msg.textContent = ''; msg.className = 'form-msg'; }
       bindCustomerEditFormOnce();
-    });
   }
   function renderCustomerExtraAddresses(extras) {
     var wrap = $('#ce-extra-addresses'); if (!wrap) return;
@@ -773,16 +812,21 @@
     });
     var addrs = [address].concat(extras);
     dbGet('customers', editingCustomerId).then(function (c) {
-      if (!c) return;
-      c.name = name; c.phone = phone;
-      c.governorate = ($('#ce-governorate') || {}).value || 'المنوفية';
-      c.district = ($('#ce-center') || {}).value || '';
-      c.village = ($('#ce-village') || {}).value || '';
-      c.village_custom = c.village === 'other' ? ((($('#ce-village-custom') || {}).value || '').trim()) : '';
-      c.address = address; c.addresses = addrs;
-      c.updated_at = new Date().toISOString();
-      return saveRecord('customers', c);
-    }).then(function () {
+      if (!c) return null;
+      // جولة 14 — بند 85: تأكيد تاني قبل الحفظ — العميل لازم يبقى ظاهر لي
+      return customerVisibleToMe(c).then(function (ok) {
+        if (!ok) { if (msg) { msg.textContent = 'العميل ده مش بتاعك — مينفعش تعدّل عليه.'; msg.className = 'form-msg err'; } return null; }
+        c.name = name; c.phone = phone;
+        c.governorate = ($('#ce-governorate') || {}).value || 'المنوفية';
+        c.district = ($('#ce-center') || {}).value || '';
+        c.village = ($('#ce-village') || {}).value || '';
+        c.village_custom = c.village === 'other' ? ((($('#ce-village-custom') || {}).value || '').trim()) : '';
+        c.address = address; c.addresses = addrs;
+        c.updated_at = new Date().toISOString();
+        return saveRecord('customers', c);
+      });
+    }).then(function (saved) {
+      if (!saved) return;
       editingCustomerId = null;
       customerActionId = null;
       showScreen('customers');
@@ -792,12 +836,16 @@
     if (!customerId) return Promise.resolve(false);
     return dbGet('customers', customerId).then(function (c) {
       if (!c) return false;
-      if (!confirm('همسح العميل "' + (c.name || '') + '"؟\nشحناته هتفضل موجودة في «شحناتي» والتقارير — اللي هيتمسح بيانات العميل بس.')) return false;
-      return deleteRecord('customers', c.id).then(function () {
-        if (editingCustomerId === c.id) editingCustomerId = null;
-        customerActionId = null;
-        showScreen('customers');
-        return true;
+      // جولة 14 — بند 85: زميل مينفعش يمسح عميل مش بتاعه
+      return customerVisibleToMe(c).then(function (ok) {
+        if (!ok) { alert('العميل ده مش بتاعك — مينفعش تمسحه.'); return false; }
+        if (!confirm('همسح العميل "' + (c.name || '') + '"؟\nشحناته هتفضل موجودة في «شحناتي» والتقارير — اللي هيتمسح بيانات العميل بس.')) return false;
+        return deleteRecord('customers', c.id).then(function () {
+          if (editingCustomerId === c.id) editingCustomerId = null;
+          customerActionId = null;
+          showScreen('customers');
+          return true;
+        });
       });
     });
   }
@@ -820,6 +868,8 @@
       var users = all[0], customers = all[1], parcels = all[2], events = all[3];
       var c = null; customers.forEach(function (x) { if (x.id === currentCustomerReportId) c = x; });
       if (!c) { out.innerHTML = '<p class="muted">العميل ده مش موجود.</p>'; return; }
+      // جولة 14 — بند 85: تقرير عميل مش بتاعي ميتفتحش أصلًا
+      if (!customerIsVisible(c, visibleUserIds(currentUser, users))) { out.innerHTML = '<p class="muted">العميل ده مش بتاعك.</p>'; return; }
       var title = $('#customer-report-title');
       if (title) title.textContent = '📊 تقرير — ' + (c.name || 'عميل');
       var mine = visibleParcels(currentUser, users, parcels);
@@ -878,6 +928,67 @@
     var t = u.display_name || u.username || '';
     if (u.code) t += ' — كود: ' + u.code;
     return 'تقرير (' + t + ')';
+  }
+  /* ---------- جولة 14 — بند 82: نطاق التقرير (مين اللي التقرير يطلع له) ----------
+     الافتراضي "أنا بس" — الأدمن يختار أسامي بعينها (checkbox) أو "الكل"؛
+     المندوب العادي اللي مفيش حد تحته تقريره لوحده من غير اختيار.
+     النطاق بيأثر على الأرقام، وقسم "لكل مندوب"، وتقرير المرفوضات (78)
+     وتقرير المؤجلات (80)، وعنوان الـ PDF والصورة. الرئيسية و"حسابي"
+     مش متأثرين — بيفضلوا شغلي + شغل اللي تحتي زي قواعد الشجرة.
+     شحنة تدخل في النطاق لو أي طرف فيها (اللي عملها / اللي اتسلّمها /
+     اللي اتوزعت عليه) من المختارين — و"الكل" معناها كل الظاهرين
+     الحقيقيين، فشحنات "مستخدم محذوف" بتدخل مع "الكل" برضه. */
+  var report2ScopeIds = null; // null = الافتراضي: أنا بس
+  function scopeReportTitle(users, scopeIds, allIds) {
+    if (!scopeIds || !scopeIds.length) scopeIds = [currentUser.id];
+    if (scopeIds.length === 1) {
+      var u = null; users.forEach(function (x) { if (x.id === scopeIds[0]) u = x; });
+      return courierTitle(u || currentUser);
+    }
+    if (scopeIds.length >= allIds.length) return 'تقرير الفريق';
+    var names = scopeIds.map(function (id) {
+      var uu = null; users.forEach(function (x) { if (x.id === id) uu = x; });
+      return uu ? (uu.display_name || uu.username || '') : '';
+    }).filter(Boolean);
+    if (names.length > 3) names = names.slice(0, 3).concat(['و' + (scopeIds.length - 3) + ' تانيين']);
+    return 'تقرير (' + names.join(' + ') + ')';
+  }
+  function renderReport2Scope() {
+    var wrap = $('#report2-scope-wrap');
+    if (!wrap || !currentUser) return;
+    dbGetAll('users').then(function (users) {
+      var ids = visibleUserIds(currentUser, users);
+      // مندوب لوحده (مفيش حد ظاهر له غيره) — مفيش اختيار أصلًا
+      if (ids.length <= 1) { wrap.hidden = true; report2ScopeIds = [currentUser.id]; return; }
+      wrap.hidden = false;
+      if (!report2ScopeIds || !report2ScopeIds.length) report2ScopeIds = [currentUser.id];
+      // نضّف أي اختيار قديم لحد اتمسح
+      report2ScopeIds = report2ScopeIds.filter(function (id) { return ids.indexOf(id) !== -1; });
+      if (!report2ScopeIds.length) report2ScopeIds = [currentUser.id];
+      var allBtn = $('#report2-scope-all');
+      if (allBtn) { var allOn = report2ScopeIds.length === ids.length; allBtn.setAttribute('aria-pressed', String(allOn)); allBtn.textContent = allOn ? '✅ الكل' : 'الكل'; }
+      var meBtn = $('#report2-scope-me');
+      if (meBtn) meBtn.setAttribute('aria-pressed', String(report2ScopeIds.length === 1 && report2ScopeIds[0] === currentUser.id));
+      var listEl = $('#report2-scope-list');
+      if (listEl) {
+        listEl.innerHTML = ids.map(function (id) {
+          var u = null; users.forEach(function (x) { if (x.id === id) u = x; });
+          if (!u) return '';
+          var on = report2ScopeIds.indexOf(id) !== -1;
+          return '<label class="scope-item"><input type="checkbox" data-scope-user="' + u.id + '"' + (on ? ' checked' : '') + '> ' + esc(u.display_name || u.username || '') + (u.id === currentUser.id ? ' (أنا)' : '') + (u.username ? ' (@' + esc(u.username) + ')' : '') + '</label>';
+        }).join('');
+        $$('#report2-scope-list [data-scope-user]').forEach(function (cb) {
+          cb.addEventListener('change', function () {
+            var id = cb.dataset.scopeUser;
+            if (cb.checked) { if (report2ScopeIds.indexOf(id) === -1) report2ScopeIds.push(id); }
+            else report2ScopeIds = report2ScopeIds.filter(function (x) { return x !== id; });
+            if (!report2ScopeIds.length) report2ScopeIds = [currentUser.id];
+            renderReport2Scope();
+            runReportTab();
+          });
+        });
+      }
+    });
   }
   /* جدول التقرير المطبوع: رقم الشحنة | اسم العميل | رقم التليفون | المبلغ | الحالة (+ السبب) */
   function reportTableHtml(rows) {
@@ -987,6 +1098,20 @@
       // جولة 13 — بند 69: مندوب اتمسح يظهر في التقارير "مستخدم محذوف"
       users = withDeletedCouriers(users, parcels, events);
       var mine = visibleParcels(currentUser, users, parcels);
+      // جولة 14 — بند 82: طبّق النطاق المختار على كل حاجة في التقرير
+      // (الأرقام، المرفوضات، المؤجلات، المتحصّل، و"لكل مندوب" تحت).
+      var realUsers = users.filter(function (u) { return u.display_name !== 'مستخدم محذوف'; });
+      var realVisIds = visibleUserIds(currentUser, realUsers);
+      var scopeIds = (report2ScopeIds && report2ScopeIds.length) ? report2ScopeIds.slice() : [currentUser.id];
+      scopeIds = scopeIds.filter(function (id) { return realVisIds.indexOf(id) !== -1; });
+      if (!scopeIds.length) scopeIds = [currentUser.id];
+      var scopeIsAll = scopeIds.length >= realVisIds.length;
+      if (!scopeIsAll) {
+        mine = mine.filter(function (p) {
+          return scopeIds.indexOf(p.assigned_to) !== -1 || scopeIds.indexOf(p.created_by) !== -1 || scopeIds.indexOf(p.handed_to) !== -1;
+        });
+      }
+      var scopeTitle = scopeReportTitle(users, scopeIds, realVisIds);
       // جولة 10 — بند 70 (د): الشحنة تدخل مرة واحدة بس — بتاريخ
       // تسليمها أو بيوم تأجيلها (لو اتأجلت في الفترة دي — حتى لو
       // اتسلمت بعد كده، حدث التأجيل نفسه في الفترة).
@@ -1017,6 +1142,8 @@
       rejected.forEach(function (p) { var k = p.rejection_reason || p.failure_reason || 'other'; byReason[k] = (byReason[k] || 0) + 1; });
       var label = fromISO === toISO ? 'يوم ' + fmtDateDMY(fromISO) : 'من ' + fmtDateDMY(fromISO) + ' إلى ' + fmtDateDMY(toISO);
       var teamIds = visibleUserIds(currentUser, users);
+      // جولة 14 — بند 82: قسم "لكل مندوب" يظهر المختارين بس
+      if (!scopeIsAll) teamIds = teamIds.filter(function (id) { return scopeIds.indexOf(id) !== -1; });
       var perCourier = teamIds.map(function (uid) {
         var u = null; users.forEach(function (x) { if (x.id === uid) u = x; });
         if (!u) return null;
@@ -1031,7 +1158,7 @@
       });
       lastReport2Rows = tableRows;
       lastReport2Label = label;
-      lastReport2Title = courierTitle(currentUser);
+      lastReport2Title = scopeTitle;
       // جولة 13 — بند 80: تقرير المؤجلات — قايمة حية، مش تقرير فترة:
       // أي شحنة حالتها المخزنة مؤجلة ولسه متحسمتش، مرتبة بتاريخ
       // التأجيل (الأقرب الأول) — منتقي الفترة مبيطبّقش عليها.
@@ -1055,7 +1182,7 @@
         var ns = names(arr);
         return esc(ns.join('، '));
       }
-      var html = '<div class="card"><h3>📊 ' + esc(courierTitle(currentUser)) + ' — ' + esc(label) + '</h3>' +
+      var html = '<div class="card"><h3>📊 ' + esc(scopeTitle) + ' — ' + esc(label) + '</h3>' +
         '<div class="stat-grid">' +
         '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة مستلمة</div></div>' +
         '<div class="stat"><div class="num">' + fmtInt(sum(list)) + '</div><div class="lbl">جنيه إجمالي المبالغ</div></div>' +
@@ -1087,7 +1214,7 @@
         el.addEventListener('click', function () { currentParcelId = el.dataset.postponedOpen; showScreen('parcel-detail'); });
       });
       lastReport2Html = html;
-      lastReport2Text = courierTitle(currentUser) + ' — ' + label + '\n' +
+      lastReport2Text = scopeTitle + ' — ' + label + '\n' +
         'شحنة مستلمة: ' + list.length + ' بإجمالي ' + fmt(sum(list)) + ' جنيه\n' +
         'اتسلم: ' + delivered.length + ' (' + fmt(sum(delivered)) + ' جنيه) — ' + names(delivered).join('، ') + '\n' +
         'اترفض: ' + rejected.length + ' — ' + names(rejected).join('، ') + '\n' +
@@ -1103,6 +1230,7 @@
     var d = $('#report2-date'); if (d && !d.value) d.value = todayISO();
     var f = $('#report2-from'); if (f && !f.value) f.value = todayISO();
     var t = $('#report2-to'); if (t && !t.value) t.value = todayISO();
+    renderReport2Scope(); // جولة 14 — بند 82: اختيار النطاق قبل عرض التقرير
     runReportTab();
   }
 
@@ -1237,11 +1365,15 @@
       return mine.filter(function (p) { return (parcelDisplayStatus(p, today) === 'pending' || p.status === 'assigned') && parcelDay(p) === today; }).length;
     });
   }
+  /* ---------- جولة 14 — بند 84: الجرس بقى عدّاد إشعارات غير مقروءة ----------
+     قبل كده كان بيعدّ الشحنات المعلقة بس؛ دلوقتي بيعدّ كل الإشعارات
+     اللي لسه متقرتش (حسابات مستنية، محاولات دخول، معلّق، مزامنة).
+     عدد المعلّق نفسه لسه باين في الرئيسية (خانة "معلقة ⏳" والسطر الأحمر). */
   function updateReminderBell() {
     if (!currentUser) return Promise.resolve();
-    return todaysPendingCount().then(function (n) {
+    return unreadNotifCount().then(function (n) {
       var bell = $('#reminder-bell'), c = $('#reminder-count');
-      if (bell) bell.setAttribute('aria-label', n ? ('تنبيه آخر اليوم — لسه معلّق ' + n + ' شحنة') : 'تنبيه آخر اليوم');
+      if (bell) bell.setAttribute('aria-label', n ? ('الإشعارات — عندك ' + n + ' إشعار غير مقروء') : 'الإشعارات');
       if (c) { c.textContent = fmtInt(n); c.hidden = !n; }
     });
   }
@@ -1259,6 +1391,126 @@
           if (!n) return;
           try { new Notification('مندوب — لسه عندك شحنات معلقة', { body: 'لسه معلّق ' + n + ' شحنة النهاردة — خلّصهم قبل ما اليوم يخلص.', tag: 'mandoub-eod' }); } catch (e) {}
           dbPut('settings', { id: 'reminder_last', key: 'reminder_last', value: today, updated_at: new Date().toISOString() });
+        });
+      });
+    });
+  }
+  /* ---------- جولة 14 — بند 84: الإشعارات ----------
+     مش رسايل خارجية — بتتولد من داتا التطبيق نفسه:
+     حسابات جديدة مستنية تفعيل + محاولات دخول (سجل متزامن) +
+     شحنات معلقة النهاردة + حالة المزامنة.
+     الرؤية حسب الشجرة: الأدمن يشوف اللي تحته، والمندوب يشوف حاجته بس.
+     المقروء بيتسجل محليًا بس (settings id = 'notif_read_<userId>') — مش بيتزامن. */
+  function fmtTimeHM(iso) {
+    var s = String(iso || '');
+    return s.length >= 16 ? s.slice(11, 16) : '';
+  }
+  function notifTimeLabel(iso) {
+    var s = String(iso || '');
+    if (!s) return '';
+    var d = s.slice(0, 10);
+    var t = fmtTimeHM(s);
+    return d === todayISO() ? ('النهاردة ' + t) : (fmtDateDMY(d) + (t ? ' ' + t : ''));
+  }
+  function buildNotifications() {
+    if (!currentUser) return Promise.resolve([]);
+    var me = currentUser;
+    return Promise.all([dbGetAll('users'), dbGetAll('login_events'), dbGetAll('outbox')]).then(function (all) {
+      var users = all[0], events = all[1], outbox = all[2];
+      var ids = visibleUserIds(me, users);
+      var list = [];
+      var isAdm = isAdmin(me);
+      // حسابات جديدة مستنية التفعيل — للأدمن بس
+      if (isAdm) {
+        users.forEach(function (u) {
+          if (u.active === false) {
+            list.push({ key: 'pu:' + u.id, icon: '👤', title: 'حساب جديد مستني التفعيل', body: (u.display_name || u.username || '') + ' (@' + (u.username || '') + ') عمل حساب — دوس عشان تفعّله.', time: u.created_at || '', target: 'users', sort: u.created_at || '' });
+          }
+        });
+      }
+      // محاولات الدخول — أحدث 20 من اللي ظاهرين لي (من غير دخولي الناجح أنا)
+      var mine = events.filter(function (e) {
+        if (e.user_id && ids.indexOf(e.user_id) === -1) return false;
+        if (!e.user_id && !isAdm) return false;
+        if (e.success && e.user_id === me.id) return false;
+        return true;
+      });
+      mine.sort(function (a, b) { return String(b.attempted_at || '').localeCompare(String(a.attempted_at || '')); });
+      mine.slice(0, 20).forEach(function (e) {
+        var who = e.username || '؟';
+        var u = null; users.forEach(function (x) { if (x.id === e.user_id) u = x; });
+        var name = u ? (u.display_name || u.username || who) : who;
+        list.push({
+          key: 'le:' + e.id,
+          icon: e.success ? '✅' : '⚠️',
+          title: e.success ? 'دخول ناجح' : 'محاولة دخول فاشلة',
+          body: name + (e.success ? ' دخل من حسابه.' : ' — ' + (LOGIN_EVENT_REASONS[e.reason] || 'فشلت') + '.'),
+          time: e.attempted_at || '', target: isAdm ? 'users' : '', sort: e.attempted_at || ''
+        });
+      });
+      // شحنات معلقة النهاردة — من نفس عدّاد "شحناتي" (ظاهرة لي بس)
+      return todaysPendingCount().then(function (n) {
+        if (n) list.push({ key: 'pend:' + todayISO(), icon: '⏳', title: 'شحنات معلقة النهاردة', body: 'لسه معلّق ' + n + ' شحنة — خلّصهم قبل ما اليوم يخلص.', time: new Date().toISOString(), target: 'my-parcels', sort: new Date().toISOString() });
+        // المزامنة: سجلات مستنية + آخر خطأ — بس لو السحابة متوصلة أصلًا
+        // (في الوضع المحلي من غير Supabase الـ outbox بيستنى على طول،
+        // فالإشعار هنا كان هيزنّ على الفاضي).
+        if (supabaseConfigured() && outbox.length) list.push({ key: 'sync:pending', icon: '☁️', title: 'سجلات بانتظار المزامنة', body: outbox.length + ' سجل لسه متزامنش — هيترفع لوحده لما النت يشتغل.', time: new Date().toISOString(), target: 'settings', sort: new Date().toISOString() });
+        if (lastSyncError) list.push({ key: 'sync:error', icon: '⚠️', title: 'المزامنة فشلت', body: String(lastSyncError).slice(0, 120), time: new Date().toISOString(), target: 'settings', sort: new Date().toISOString() });
+        list.sort(function (a, b) { return String(b.sort || '').localeCompare(String(a.sort || '')); });
+        return list;
+      });
+    });
+  }
+  // المقروء بيتسجل محليًا بس (settings id = 'notif_read_<userId>') —
+  // مش بيتزامن، ولكل مستخدم سجله هو (عشان الأدمن لما يقرا إشعار
+  // على موبايل مشترك، ميتعلّمش مقروء عند المندوب).
+  function notifReadId() { return 'notif_read_' + (currentUser ? currentUser.id : 'anon'); }
+  function getNotifRead() {
+    return dbGet('settings', notifReadId()).then(function (rec) {
+      try { var v = rec && rec.value ? JSON.parse(rec.value) : []; return Array.isArray(v) ? v : []; } catch (e) { return []; }
+    });
+  }
+  function markNotifsRead(keys) {
+    if (!keys || !keys.length) return Promise.resolve();
+    return getNotifRead().then(function (read) {
+      var set = {};
+      read.forEach(function (k) { set[k] = true; });
+      keys.forEach(function (k) { set[k] = true; });
+      // dbPut مباشرة — مش saveRecord — عشان ميدخلش الـ outbox
+      // (مقروء/مش مقروء حالة محلية على موبايلي بس).
+      var rid = notifReadId();
+      return dbPut('settings', { id: rid, key: rid, value: JSON.stringify(Object.keys(set)), updated_at: new Date().toISOString() });
+    });
+  }
+  function unreadNotifCount() {
+    if (!currentUser) return Promise.resolve(0);
+    return Promise.all([buildNotifications(), getNotifRead()]).then(function (all) {
+      var read = {};
+      all[1].forEach(function (k) { read[k] = true; });
+      return all[0].filter(function (n) { return !read[n.key]; }).length;
+    });
+  }
+  function renderNotifications() {
+    if (!currentUser) return;
+    var ul = $('#notifications-list');
+    var empty = $('#notifications-empty');
+    buildNotifications().then(function (list) {
+      if (ul) {
+        ul.innerHTML = list.map(function (n) {
+          return '<li class="notif-row" data-notif-target="' + (n.target || '') + '" data-notif-key="' + esc(n.key) + '" style="cursor:pointer">' +
+            '<div class="title">' + n.icon + ' ' + esc(n.title) + '</div>' +
+            '<div class="meta">' + esc(n.body) + '</div>' +
+            (n.time ? '<div class="meta">' + esc(notifTimeLabel(n.time)) + '</div>' : '') + '</li>';
+        }).join('');
+      }
+      if (empty) empty.style.display = list.length ? 'none' : '';
+      // فتح الشاشة يعلّم كل المعروض مقروء — والجرس يتصفّر
+      var keys = list.map(function (n) { return n.key; });
+      markNotifsRead(keys).then(function () { updateReminderBell(); });
+      $$('#notifications-list [data-notif-key]').forEach(function (li) {
+        li.addEventListener('click', function () {
+          var t = li.dataset.notifTarget;
+          if (t) showScreen(t);
         });
       });
     });
@@ -1510,7 +1762,7 @@
       name = 'home';
     }
     // من غير دخول: الصفحة الرئيسية والتسجيل وإنشاء الحساب بس
-    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin', 'trip-order', 'report', 'customers', 'customer-report', 'customer-edit', 'rejected'].indexOf(name) !== -1) {
+    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin', 'trip-order', 'report', 'customers', 'customer-report', 'customer-edit', 'rejected', 'notifications'].indexOf(name) !== -1) {
       name = 'landing';
     }
     currentScreen = name;
@@ -1527,6 +1779,7 @@
     window.scrollTo(0, 0);
     stopScan();
     if (name === 'home') renderDashboard();
+    if (name === 'notifications') renderNotifications();
     if (name === 'my-parcels') renderMyParcels();
     if (name === 'trip-order') { initTripBox(); renderManualTrip(); }
     if (name === 'report') renderReportTab();
@@ -1591,7 +1844,10 @@
     trips: ['id', 'user_id', 'vehicle_type', 'started_at', 'ended_at', 'distance_km', 'distance_source', 'odometer_start', 'odometer_end', 'created_at'],
     vehicle_settings: ['user_id', 'vehicle_type', 'fuel_type', 'fuel_price_per_litre', 'km_per_litre', 'purchase_price', 'resale_value', 'lifetime_km', 'monthly_depreciation', 'fee_per_parcel', 'updated_at'],
     customers: ['id', 'name', 'phone', 'address', 'addresses', 'district', 'village', 'village_custom', 'governorate', 'created_by', 'created_at', 'updated_at'],
-    app_settings: ['key', 'value', 'updated_at']
+    app_settings: ['key', 'value', 'updated_at'],
+    // جولة 14 — بند 84: سجل محاولات الدخول (من غير كلمات سر أبدًا) —
+    // username اللي اتحاول بيه، وuser_id لو الحساب موجود، وناجحة ولا فاشلة وليه.
+    login_events: ['id', 'username', 'user_id', 'success', 'reason', 'attempted_at', 'created_at', 'updated_at']
   };
   // أسماء الجداول في السحابة لما تختلف عن اسم المخزن المحلي:
   // events → delivery_events ، fuel → fuel_logs
@@ -1602,7 +1858,7 @@
      "" فيها لازم تتبعت null (Postgres بيرفض "" في عمود date —
      خطأ 22007 وبيوقّف المزامنة). التنظيف هنا وقت الإرسال، فالسجلات
      الواقفة أصلًا في الـ outbox بتتصلح من غير ما تتمسح. */
-  var SYNC_DATE_COLS = ['delivery_date', 'received_date', 'rescheduled_from', 'expense_date', 'created_at', 'updated_at', 'assigned_at', 'event_at', 'synced_at', 'logged_at', 'started_at', 'ended_at'];
+  var SYNC_DATE_COLS = ['delivery_date', 'received_date', 'rescheduled_from', 'expense_date', 'created_at', 'updated_at', 'assigned_at', 'event_at', 'synced_at', 'logged_at', 'started_at', 'ended_at', 'attempted_at'];
   function sanitizeForSync(table, record) {
     if (table === 'app_settings') {
       return { key: record.key || 'ui_text', value: record.value || '', updated_at: record.updated_at };
@@ -1766,6 +2022,7 @@
     { store: 'fuel', supa: 'fuel_logs', order: 'id' },
     { store: 'trips', supa: 'trips', order: 'id' },
     { store: 'customers', supa: 'customers', order: 'id' },
+    { store: 'login_events', supa: 'login_events', order: 'attempted_at' }, // جولة 14 — بند 84: محاولات الدخول
     { store: 'settings', supa: 'vehicle_settings', order: 'user_id', kind: 'vehicle' },
     { store: 'settings', supa: 'app_settings', order: 'key', kind: 'app' }
   ];
@@ -1802,6 +2059,9 @@
     if (def.store === 'parcels') return visibleParcels(ctx.me, ctx.users, rows);
     if (def.store === 'assignments') return rows.filter(function (r) { return ctx.visIds.indexOf(r.from_user_id) !== -1 || ctx.visIds.indexOf(r.to_user_id) !== -1; });
     if (def.store === 'customers') return rows.filter(function (r) { return ctx.visIds.indexOf(r.created_by) !== -1; });
+    // جولة 14 — بند 84: محاولات الدخول — كل واحد يشوف محاولاته ومحاولات
+    // اللي تحته؛ ومحاولة باسم مش موجود (user_id فاضي) يشوفها الأدمن بس.
+    if (def.store === 'login_events') return rows.filter(function (r) { if (!r.user_id) return isAdmin(ctx.me); return ctx.visIds.indexOf(r.user_id) !== -1; });
     if (def.kind === 'vehicle') return rows.filter(function (r) { return ctx.visIds.indexOf(r.user_id) !== -1; });
     if (def.kind === 'app') return rows;
     return rows.filter(function (r) { return ctx.visIds.indexOf(r.user_id) !== -1; }); // events, expenses, fuel, trips
@@ -1875,7 +2135,8 @@
     customers: ['created_by'],
     expenses: ['user_id'],
     fuel: ['user_id'],
-    trips: ['user_id']
+    trips: ['user_id'],
+    login_events: ['user_id'] // جولة 14 — بند 84: محاولات الدخول بتتبع صاحبها لو اتبنى id جديد
   };
   function adoptOneUserId(oldId, newId) {
     oldId = String(oldId); newId = String(newId);
@@ -1999,7 +2260,7 @@
     });
   }
   function refreshCurrentScreen() {
-    if (['home', 'my-parcels', 'account', 'customers', 'report', 'admin', 'users', 'pending', 'shipments', 'parcels', 'rejected'].indexOf(currentScreen) !== -1) showScreen(currentScreen);
+    if (['home', 'my-parcels', 'account', 'customers', 'report', 'admin', 'users', 'pending', 'shipments', 'parcels', 'rejected', 'notifications'].indexOf(currentScreen) !== -1) showScreen(currentScreen);
   }
   function pullFromSupabase(opts) {
     opts = opts || {};
@@ -2303,6 +2564,24 @@
     return s;
   }
 
+  /* ---------- جولة 14 — بند 84: تسجيل محاولات الدخول ----------
+     كل محاولة دخول (ناجحة أو فاشلة) بتتسجل في مخزن login_events
+     وبتتزامن للسحابة — من غير كلمة السر أبدًا، بس: اسم المستخدم
+     اللي اتحاول بيه، وصاحب الحساب لو موجود، وناجحة ولا فاشلة وليه.
+     التسجيل fire-and-forget — لو فشل مبيوقّفش الدخول. */
+  var LOGIN_EVENT_REASONS = { ok: 'دخول ناجح', wrong_password: 'كلمة السر غلط', not_found: 'اسم المستخدم مش موجود', inactive: 'الحساب لسه متفعلش', suspended: 'الحساب موقوف', no_password: 'مشكلة في كلمة السر' };
+  function recordLoginEvent(username, userId, success, reason) {
+    try {
+      var name = String(username == null ? '' : username).trim();
+      if (!name) return Promise.resolve();
+      var now = new Date().toISOString();
+      return saveRecord('login_events', {
+        id: uid(), username: name, user_id: userId || null,
+        success: !!success, reason: reason || (success ? 'ok' : 'failed'),
+        attempted_at: now, created_at: now, updated_at: now
+      }).catch(function () {});
+    } catch (e) { return Promise.resolve(); }
+  }
   function doLogin(username, password, msgEl) {
     function findUser(users) {
       var u = null, want = normalizeUsername(username);
@@ -2311,19 +2590,23 @@
     }
     function checkPass(u) {
       return hashPassword(password).then(function (h) {
-        if (h !== u.password_hash) { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; return false; }
-        setSessionId(u.id); currentUser = u;
-        msgEl.textContent = ''; showScreen('home');
-        syncPushThenPull({}); // دخول — ارفع اللي معلّق وبعدين نزّل شغلك من السيرفر
-        return true;
+        if (h !== u.password_hash) { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; recordLoginEvent(username, u.id, false, 'wrong_password'); return false; }
+        // الدخول الناجح يتسجل الأول — عشان حدث الدخول يبقى في الـ outbox
+        // قبل ما الرفع اللي بعد الدخول يقراها (وإلا كان هيستنى دورة المزامنة الجاية).
+        return recordLoginEvent(username, u.id, true, 'ok').then(function () {
+          setSessionId(u.id); currentUser = u;
+          msgEl.textContent = ''; showScreen('home');
+          syncPushThenPull({}); // دخول — ارفع اللي معلّق وبعدين نزّل شغلك من السيرفر
+          return true;
+        });
       });
     }
     function attempt(users) {
       var u = findUser(users);
       if (!u) return 'notfound';
-      if (u.active === false) { msgEl.textContent = 'حسابك لسه متفعلش — الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها ادخل تاني.'; msgEl.className = 'form-msg err'; return false; }
+      if (u.active === false) { msgEl.textContent = 'حسابك لسه متفعلش — الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها ادخل تاني.'; msgEl.className = 'form-msg err'; recordLoginEvent(username, u.id, false, 'inactive'); return false; }
       // جولة 13 — بند 69: الموقوف ميدخلش خالص
-      if (u.suspended === true) { msgEl.textContent = 'حسابك موقوف مؤقتًا — كلّم الأدمن الرئيسي.'; msgEl.className = 'form-msg err'; return false; }
+      if (u.suspended === true) { msgEl.textContent = 'حسابك موقوف مؤقتًا — كلّم الأدمن الرئيسي.'; msgEl.className = 'form-msg err'; recordLoginEvent(username, u.id, false, 'suspended'); return false; }
       if (!u.password_hash) return 'nohash';
       return checkPass(u);
     }
@@ -2333,14 +2616,14 @@
       // مش موجود محليًا (موبايل جديد) أو من غير هاش — جرّب السحابة مرة واحدة
       return fetchRemoteUsers().then(function (rows) {
         if (!rows) {
-          if (r === 'notfound') { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; }
+          if (r === 'notfound') { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; recordLoginEvent(username, null, false, 'not_found'); }
           else { msgEl.textContent = 'مقدرتش أوصل للسيرفر — اتأكد من النت وحاول تاني.'; msgEl.className = 'form-msg err'; }
           return false;
         }
         return dbGetAll('users').then(function (users2) {
           var r2 = attempt(users2);
-          if (r2 === 'notfound') { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; return false; }
-          if (r2 === 'nohash') { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; return false; }
+          if (r2 === 'notfound') { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; recordLoginEvent(username, null, false, 'not_found'); return false; }
+          if (r2 === 'nohash') { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; var u2 = findUser(users2); recordLoginEvent(username, u2 ? u2.id : null, false, 'no_password'); return false; }
           return r2;
         });
       });
@@ -5429,13 +5712,10 @@
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
     });
 
-    // تنبيه آخر اليوم + نسخة احتياطية (الرئيسية)
+    // الجرس (جولة 14 — بند 84): الدوس عليه يفتح شاشة الإشعارات
     var bell = $('#reminder-bell');
     if (bell) bell.addEventListener('click', function () {
-      todaysPendingCount().then(function (cnt) {
-        var m = $('#reminder-msg');
-        if (m) { m.textContent = cnt ? ('🔔 لسه معلّق ' + cnt + ' شحنة النهاردة — خلّصهم قبل ما اليوم يخلص.') : '✅ مفيش شحنات معلقة النهاردة.'; m.className = 'form-msg ' + (cnt ? 'err' : 'ok'); }
-      });
+      showScreen('notifications');
     });
     var remT = $('#reminder-toggle-btn');
     if (remT) remT.addEventListener('click', function () {
@@ -5463,6 +5743,17 @@
       });
     });
     var r2run = $('#report2-run-btn'); if (r2run) r2run.addEventListener('click', runReportTab);
+    // جولة 14 — بند 82: زرارين سريعين للنطاق — "الكل" و"أنا بس"
+    var r2all = $('#report2-scope-all'); if (r2all) r2all.addEventListener('click', function () {
+      dbGetAll('users').then(function (users) {
+        report2ScopeIds = visibleUserIds(currentUser, users);
+        renderReport2Scope(); runReportTab();
+      });
+    });
+    var r2me = $('#report2-scope-me'); if (r2me) r2me.addEventListener('click', function () {
+      report2ScopeIds = [currentUser.id];
+      renderReport2Scope(); runReportTab();
+    });
     var crRun = $('#customer-report-run-btn'); if (crRun) crRun.addEventListener('click', runCustomerReport);
     var r2pdf = $('#report2-pdf-btn'); if (r2pdf) r2pdf.addEventListener('click', downloadReportPDF);
     var r2img = $('#report2-img-btn'); if (r2img) r2img.addEventListener('click', downloadReportImage);

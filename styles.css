@@ -325,6 +325,22 @@ input:focus, select:focus, textarea:focus { outline: 3px solid var(--teal); bord
 }
 .chip[aria-pressed="true"] { background: var(--teal-dark); color: #fff; border-color: var(--teal-dark); }
 
+/* ---------- جولة 14 — بند 82: اختيار نطاق التقرير ---------- */
+.scope-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  margin-bottom: 6px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.scope-item input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--teal-dark); }
+
 /* ---------- Category picker (expenses) ---------- */
 .cat-grid {
   display: grid;

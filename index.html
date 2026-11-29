@@ -122,7 +122,7 @@
         <p class="home-user" id="dash-user-line">—</p>
         <img src="icon-512.png" alt="شعار مندوب" width="96" height="96" class="home-logo">
         <h2>🏠 الرئيسية</h2>
-        <button type="button" id="reminder-bell" class="bell-btn" aria-label="تنبيه آخر اليوم">🔔 <span id="reminder-count" class="bell-count" hidden>0</span></button>
+        <button type="button" id="reminder-bell" class="bell-btn" aria-label="الإشعارات">🔔 <span id="reminder-count" class="bell-count" hidden>0</span></button>
         <p class="home-date" id="dash-date-line">—</p>
         <div class="home-date-row">
           <label for="dash-date">التاريخ</label>
@@ -786,6 +786,14 @@
           <button type="button" class="chip" data-mode="day" aria-pressed="true">📅 يوم واحد</button>
           <button type="button" class="chip" data-mode="range" aria-pressed="false">🗓️ من فترة لـ فترة</button>
         </div>
+        <div id="report2-scope-wrap" hidden>
+          <label>التقرير يشمل مين؟</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">
+            <button type="button" class="chip" id="report2-scope-all" aria-pressed="false">الكل</button>
+            <button type="button" class="chip" id="report2-scope-me" aria-pressed="true">👤 أنا بس</button>
+          </div>
+          <div id="report2-scope-list"></div>
+        </div>
         <div id="report2-day-wrap">
           <label for="report2-date">اختار اليوم</label>
           <input type="date" id="report2-date" name="date" lang="ar">
@@ -842,6 +850,15 @@
       <p class="muted" id="rejected-count"></p>
       <ul id="rejected-list" class="list"></ul>
       <p class="empty-state" id="rejected-empty">مفيش مرفوضات — الحمد لله. 🎉</p>
+    </section>
+
+    <!-- ===== إشعارات: حسابات مستنية + محاولات دخول + معلّق + مزامنة (جولة 14 — بند 84) ===== -->
+    <section class="screen" data-screen="notifications" id="screen-notifications" aria-label="الإشعارات">
+      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <h2>🔔 الإشعارات</h2>
+      <p class="muted">حسابات مستنية موافقة، محاولات دخول، شحنات معلقة، وحالة المزامنة — كلها من بيانات التطبيق نفسه.</p>
+      <ul id="notifications-list" class="list"></ul>
+      <p class="empty-state" id="notifications-empty">مفيش إشعارات — كل حاجة تمام. 🎉</p>
     </section>
 
     <!-- ===== تقرير عميل: إجمالي شحنات عميل واحد ===== -->

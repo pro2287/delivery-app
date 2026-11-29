@@ -14,7 +14,7 @@
 --     التطبيق بيولّد المعرّفات بنفسه محليًا بصيغة 'id-...' —
 --     لو كانت uuid كان الـ upsert هيفشل (400) على كل سجل.
 --   - ⚠️ لو نفّذت نسخة قديمة من الملف ده (بأعمدة uuid) في
---     مشروع موجود: امسح الجداول العشرة الأول
+--     مشروع موجود: امسح الجداول الـ 11 الأول
 --     (drop table ... cascade) وبعدين نفّذ الملف ده كامل من
 --     جديد — الجداول فاضية في المشروع الجديد فمفيش بيانات هتضيع.
 --     مع البلوك ده بيتنفذ GRANT للـ REST API (من غيره المزامنة
@@ -272,6 +272,23 @@ create table if not exists customers (
   updated_at timestamptz not null default now()
 );
 
+-- ---------- محاولات تسجيل الدخول (جولة 14 — بند 84) ----------
+-- كل محاولة دخول (ناجحة أو فاشلة) بتتسجل هنا عشان الأدمن يشوفها
+-- من موبايله — من غير كلمة السر أبدًا: بس اسم المستخدم اللي اتحاول
+-- بيه، وصاحب الحساب لو موجود (user_id)، وناجحة ولا فاشلة وليه
+-- (reason: ok / wrong_password / not_found / inactive / suspended /
+-- no_password). السجل للقراءة والمتابعة بس — مفيش مسح من التطبيق.
+create table if not exists login_events (
+  id text primary key,
+  username text,
+  user_id text references users(id) on delete set null,
+  success boolean not null default false,
+  reason text,
+  attempted_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- ---------- Row Level Security ----------
 alter table users enable row level security;
 alter table parcels enable row level security;
@@ -283,6 +300,7 @@ alter table trips enable row level security;
 alter table vehicle_settings enable row level security;
 alter table app_settings enable row level security;
 alter table customers enable row level security;
+alter table login_events enable row level security;
 
 -- TODO: شدّد السياسات دي قبل الاستخدام الحقيقي!
 -- السياسات اللي تحت مفتوحة للتجربة والتطوير بس (أي عميل يقدر
@@ -299,6 +317,7 @@ create policy "dev: allow all on trips"            on trips            for all u
 create policy "dev: allow all on vehicle_settings" on vehicle_settings for all using (true) with check (true);
 create policy "dev: allow all on app_settings" on app_settings for all using (true) with check (true);
 create policy "dev: allow all on customers" on customers for all using (true) with check (true);
+create policy "dev: allow all on login_events" on login_events for all using (true) with check (true);
 
 -- ترحيل لقاعدة موجودة أصلًا (نفّذ البلوك ده بس لو نفّذت نسخة قديمة من الملف):
 -- alter table parcels drop constraint if exists parcels_status_check;
@@ -324,6 +343,8 @@ create index if not exists idx_assignments_to     on assignments(to_user_id);
 create index if not exists idx_assignments_parcel on assignments(parcel_id);
 create index if not exists idx_events_parcel      on delivery_events(parcel_id);
 create index if not exists idx_events_user        on delivery_events(user_id);
+create index if not exists idx_login_user        on login_events(user_id);
+create index if not exists idx_login_attempted   on login_events(attempted_at);
 create index if not exists idx_expenses_user      on expenses(user_id);
 create index if not exists idx_fuel_user          on fuel_logs(user_id);
 create index if not exists idx_trips_user         on trips(user_id);
@@ -336,6 +357,7 @@ alter table parcels add column if not exists total_amount numeric not null defau
 alter table parcels add column if not exists received_date date;
 alter table parcels add column if not exists rescheduled_from date; -- جولة 8: يوم التأجيل الأصلي
 alter table customers add column if not exists addresses jsonb not null default '[]'; -- جولة 10: عناوين إضافية للعميل
+alter table login_events add column if not exists attempted_at timestamptz; -- جولة 14 — بند 84: وقت محاولة الدخول
 
 -- ---------- صلاحيات الـ REST API ----------
 -- لازم: سياسات RLS لوحدها مش كفاية — PostgREST بيرفض أي جدول
