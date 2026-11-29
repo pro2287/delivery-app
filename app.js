@@ -1137,24 +1137,20 @@
     if (table === 'vehicle_settings' && !out.user_id && record.user_id) out.user_id = record.user_id;
     return out;
   }
-  /* الشارة بتعكس الواقع بس: من غير Supabase مفيش مزامنة أصلًا، فالعدد
-     اللي في الـ outbox (حساب الأدمن اللي بيتعمل لوحده لوحده + إعدادات
-     الواجهة) مش "حاجات مستنية" من المستخدم — فمبنعرضش عدد وهمي.
-     العدد الحقيقي بيظهر بس لما Supabase يتوصل. */
+  /* الشارة: offline لو مش متوصل على السحابة (Supabase مش متوصل)
+     أو النت فاصل — online لو متوصل وبيرفع أول بأول. العدد بيظهر
+     بس لما Supabase متوصل فعلًا (من غير عدد وهمي لما مش متوصل). */
   function updateSyncBadge() {
     var badge = $('#sync-status');
     if (!badge) return Promise.resolve();
     return dbGetAll('outbox').then(function (items) {
       var pending = items.length;
       var configured = supabaseConfigured();
-      if (!navigator.onLine) {
-        badge.textContent = (configured && pending) ? ('أوفلاين • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'أوفلاين';
+      if (!configured || !navigator.onLine) {
+        badge.textContent = 'offline';
         badge.dataset.state = 'offline';
-      } else if (!configured) {
-        badge.textContent = 'وضع محلي';
-        badge.dataset.state = 'local';
       } else {
-        badge.textContent = pending ? ('متصل • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'متصل ✓';
+        badge.textContent = pending ? ('online • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'online ✓';
         badge.dataset.state = pending ? 'syncing' : 'online';
       }
       var note = $('#offline-note');
@@ -1383,116 +1379,6 @@
         created_at: new Date().toISOString()
       };
       return saveRecord('users', rec).then(function () { return rec; });
-    });
-  }
-
-  /* ---------- بيانات تجريبية (للتجربة بس — بتتمسح من الإعدادات) ---------- */
-  function seedDemo() {
-    return dbGetAll('users').then(function (users) {
-      // الأدمن الرئيسي بيتعمل لوحده أول ما التطبيق يفتح، فالتجريبي بيشتغل
-      // حتى لو حساب الأدمن موجود — بس لو فيه أي حسابات تانية، لازم تمسح الأول
-      var onlyAdmin = users.length === 1 && users[0].role === 'main_admin';
-      if (users.length && !onlyAdmin) { alert('فيه حسابات موجودة أصلًا — امسح كل البيانات من الإعدادات الأول لو عايز تبدأ بالتجريبي.'); return false; }
-      var islam, omar, mohamed;
-      var head = Promise.resolve();
-      if (onlyAdmin) { islam = users[0]; }
-      else {
-        head = head.then(function () {
-          return createUserRecord({ name: 'ESLAM', username: 'ESLAM', password: '2287', role: 'main_admin', vehicle: null, active: true });
-        }).then(function (u) { islam = u; });
-      }
-      return head
-        .then(function () { return createUserRecord({ name: 'عمر', username: 'omar', password: 'omar123', role: 'courier', parent_id: islam.id, vehicle: 'motorcycle' }); })
-        .then(function (u) { omar = u; return createUserRecord({ name: 'محمد', username: 'mohamed', password: 'mohamed123', role: 'courier', parent_id: islam.id, vehicle: 'car' }); })
-        .then(function (u) {
-          mohamed = u;
-          var districts = ['شبين الكوم', 'تلا', 'منوف', 'أشمون', 'قويسنا'];
-          var villages = { 'شبين الكوم': 'مليج', 'تلا': 'كفر ربيع', 'منوف': 'منشأة سلطان', 'أشمون': 'شما', 'قويسنا': 'إبنهس' };
-          var names = ['أحمد علي', 'سارة حسن', 'محمود إبراهيم', 'منى عبد الله', 'كريم سعيد', 'هند محمد', 'يوسف أحمد', 'نورا خالد', 'عمر فاروق', 'ليلى سمير',
-            'طارق حسن', 'أمينة علي', 'حسن مصطفى', 'رنا أحمد', 'إبراهيم سيد', 'فاطمة علي', 'مصطفى كمال', 'دنيا محمد', 'شريف عادل', 'آية حسن'];
-          var chain = Promise.resolve();
-          names.forEach(function (nm, i) {
-            chain = chain.then(function () {
-              var to = i < 10 ? omar : mohamed;
-              var cod = 200 + (i * 37) % 800;
-              var parcel = {
-                id: uid(), awb: 'AWB' + (1000 + i), recipient_name: nm,
-                recipient_phone: '010' + String(10000000 + i * 12345).slice(0, 8),
-                address: 'شارع ' + (i + 1) + '، عمارة ' + (i + 2) + '، الدور ' + ((i % 5) + 1) + '، شقة ' + ((i % 10) + 1),
-                landmark: i % 2 ? 'جنب الجامع' : 'قدام الصيدلية',
-                district: districts[i % districts.length], governorate: 'المنوفية',
-                village: villages[districts[i % districts.length]], village_custom: '',
-                lat: null, lng: null,
-                parcel_value: cod + 100, cod_amount: cod, total_amount: cod, fee: 25,
-                status: 'assigned', failure_reason: '', rejection_reason: '', rejection_custom: '',
-                delivery_date: todayISO(), received_date: todayISO(),
-                assigned_to: to.id, handed_to: to.id,
-                created_by: islam.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
-              };
-              return saveRecord('parcels', parcel).then(function () {
-                return saveRecord('assignments', { id: uid(), parcel_id: parcel.id, from_user_id: islam.id, to_user_id: to.id, assigned_at: new Date().toISOString() });
-              });
-            });
-          });
-          return chain.then(function () {
-            // 3 طرود متسلمة لعمر وطرد مرفوض (تجريبي) عشان التقرير والمعلّق يبقى فيهم أرقام
-            return dbGetAll('parcels');
-          }).then(function (parcels) {
-            var omarParcels = parcels.filter(function (p) { return p.assigned_to === omar.id; }).slice(0, 3);
-            var chain2 = Promise.resolve();
-            omarParcels.forEach(function (p) {
-              chain2 = chain2.then(function () {
-                p.status = 'delivered'; p.updated_at = new Date().toISOString();
-                return saveRecord('parcels', p).then(function () {
-                  return saveRecord('events', {
-                    id: uid(), parcel_id: p.id, user_id: omar.id, status: 'delivered', failure_reason: '', rejection_reason: '', rejection_custom: '',
-                    cod_collected: p.cod_amount, note: 'تجريبي', photo_data: '', lat: null, lng: null,
-                    event_at: new Date().toISOString(), synced_at: null
-                  });
-                });
-              });
-            });
-            // طرد رابع لعمر مرفوض بسبب "العميل رفض الاستلام" — يظهر في المعلّق
-            var rejectedOne = parcels.filter(function (p) { return p.assigned_to === omar.id; })[3];
-            if (rejectedOne) {
-              chain2 = chain2.then(function () {
-                rejectedOne.status = 'rejected';
-                rejectedOne.failure_reason = 'refused_customer';
-                rejectedOne.rejection_reason = 'refused_customer';
-                rejectedOne.rejection_custom = '';
-                rejectedOne.updated_at = new Date().toISOString();
-                return saveRecord('parcels', rejectedOne).then(function () {
-                  return saveRecord('events', {
-                    id: uid(), parcel_id: rejectedOne.id, user_id: omar.id, status: 'rejected',
-                    failure_reason: 'refused_customer', rejection_reason: 'refused_customer', rejection_custom: '',
-                    cod_collected: 0, note: 'تجريبي', photo_data: '', lat: null, lng: null,
-                    event_at: new Date().toISOString(), synced_at: null
-                  });
-                });
-              });
-            }
-            return chain2;
-          }).then(function () {
-            // العملاء المحفوظين من الشحنات التجريبية
-            return dbGetAll('parcels').then(function (ps) {
-              var seen = {};
-              var chain3 = Promise.resolve();
-              ps.forEach(function (p) {
-                var ph = normalizePhone(p.recipient_phone || '');
-                if (ph && !seen[ph]) {
-                  seen[ph] = true;
-                  chain3 = chain3.then(function () { return upsertCustomer({ name: p.recipient_name, phone: ph, address: p.address, district: p.district, village: p.village, village_custom: p.village_custom }); });
-                }
-              });
-              return chain3;
-            });
-          }).then(function () {
-            setSessionId(islam.id); currentUser = islam;
-            alert('البيانات التجريبية جاهزة ✅\n\nدخول الأدمن: ESLAM / 2287\nدخول عمر: omar / omar123\nدخول محمد: mohamed / mohamed123\n\nفيه 20 طرد: 10 لعمر و10 لمحمد، و3 من طرود عمر متعلمين "اتسلم".');
-            showScreen('home');
-            return true;
-          });
-        });
     });
   }
 
@@ -3646,7 +3532,6 @@
   function bindForms() {
     // حساب الأدمن بيتعمل لوحده أول مرة (شوف ensureMainAdmin) —
     // مفيش شاشة إعداد أول مرة، واللي واقف عليه بس إنه يغيّر كلمة السر.
-    var ds2 = $('#demo-seed-btn-2'); if (ds2) ds2.addEventListener('click', seedDemo);
 
     // دخول
     $('#login-form').addEventListener('submit', function (e) {
@@ -4111,6 +3996,10 @@
       document.addEventListener('click', function (e) {
         if (gearMenu && !gearMenu.hidden && !e.target.closest('#gear-menu') && !e.target.closest('#gear-btn')) closeGearMenu();
       });
+      // زرار ✕ جوه القايمة نفسها + زرار Escape — يقفلوها على طول
+      var gearClose = $('#gear-close');
+      if (gearClose) gearClose.addEventListener('click', function (e) { e.stopPropagation(); closeGearMenu(); });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeGearMenu(); });
     }
     var gearLogout = $('#gear-logout');
     if (gearLogout) gearLogout.addEventListener('click', function () { closeGearMenu(); setSessionId(''); currentUser = null; stopScan(); showScreen('landing'); });

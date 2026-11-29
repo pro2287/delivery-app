@@ -37,6 +37,13 @@
 
 * { box-sizing: border-box; }
 
+/* أي عنصر عليه hidden لازم يختفي فعلًا — قواعد display في الكلاسات
+   (زي .gear-menu {display:flex} و .bottom-nav button {display:flex})
+   كانت بتغلّب قاعدة المتصفح الافتراضية لـ [hidden]، فقايمة الترس
+   (وزرار "تعديل الواجهة" وزرار admin ولينكات جوجل مابس) كانوا بيفضلوا
+   ظاهرين على طول حتى بعد الخروج وإعادة الدخول. */
+[hidden] { display: none !important; }
+
 html { -webkit-text-size-adjust: 100%; }
 
 body {

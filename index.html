@@ -22,9 +22,10 @@
         <span class="tagline" id="app-tagline">استلم • سلّم • علّم • احسب فلوسك</span>
       </div>
     </div>
-    <button type="button" id="sync-status" class="sync-badge" data-state="local" aria-live="polite">وضع محلي</button>
+    <button type="button" id="sync-status" class="sync-badge" data-state="offline" aria-live="polite">offline</button>
     <button type="button" id="gear-btn" class="gear-btn" aria-label="الإعدادات" hidden>⚙️</button>
     <div id="gear-menu" class="gear-menu" hidden>
+      <button type="button" id="gear-close" class="gear-close">✕ إغلاق القايمة</button>
       <button type="button" data-goto="settings">⚙️ الإعدادات</button>
       <button type="button" data-goto="edit-ui" id="gear-edit-ui">✏️ تعديل الواجهة</button>
       <button type="button" id="gear-lang">🌐 اللغة: العربية</button>
@@ -77,11 +78,6 @@
         <h3>لسه معملتش حساب؟</h3>
         <p class="muted">اعمل حساب جديد في دقيقة — الاسم واسم المستخدم وكلمة السر بس، من غير إيميل ولا أي حاجة تانية.</p>
         <button type="button" class="btn btn-secondary btn-block" data-goto="register">إنشاء حساب جديد</button>
-      </div>
-      <div class="card">
-        <h3>أو جرّب ببيانات تجريبية</h3>
-        <p class="muted">لو لسه معملتش حساب، جرّب التطبيق ببيانات تجريبية (أدمن ESLAM / عمر / محمد).</p>
-        <button type="button" id="demo-seed-btn-2" class="btn btn-secondary btn-block">🧪 جرّب ببيانات تجريبية</button>
       </div>
     </section>
 
