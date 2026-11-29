@@ -1123,12 +1123,16 @@
     customers: ['id', 'name', 'phone', 'address', 'district', 'village', 'village_custom', 'governorate', 'created_by', 'created_at', 'updated_at'],
     app_settings: ['key', 'value', 'updated_at']
   };
+  // أسماء الجداول في السحابة لما تختلف عن اسم المخزن المحلي:
+  // events → delivery_events ، fuel → fuel_logs
+  var SUPA_TABLE = { events: 'delivery_events', fuel: 'fuel_logs' };
+  function supaTableName(table) { return SUPA_TABLE[table] || table; }
   // delivery_events هو اسم الجدول في السحابة، و events هو اسم المخزن المحلي
   function sanitizeForSync(table, record) {
     if (table === 'app_settings') {
       return { key: record.key || 'ui_text', value: record.value || '', updated_at: record.updated_at };
     }
-    var supaTable = table === 'events' ? 'delivery_events' : table;
+    var supaTable = supaTableName(table);
     var cols = SYNC_COLUMNS[supaTable] || SYNC_COLUMNS[table];
     if (!cols) return null;
     var out = {};
@@ -1183,7 +1187,7 @@
             // في السحابة ولو اتبعتت الـ upsert هيفشل.
             var rec = sanitizeForSync(item.table, item.record);
             if (!rec) return done; // سجل محلي بس — متزامنش
-            var supaTable = item.table === 'events' ? 'delivery_events' : item.table;
+            var supaTable = supaTableName(item.table);
             return supabaseClient.from(supaTable).upsert(rec).then(function (res) {
               if (!res.error) return dbDelete('outbox', item.id).then(function () { return done + 1; });
               return done;

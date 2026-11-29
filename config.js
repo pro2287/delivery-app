@@ -23,8 +23,12 @@
    // ⚠️ مهم جدًا: من غير Supabase متوصّل، نفس الحساب على موبايل
    // تاني مش هيشوف نفس البيانات — كل موبايل ليه نسخة محلية
    // مستقلة. المزامنة بين الأجهزة بتحصل بس بعد توصيل Supabase.
-   // ⚠️ متكتبش أي مفاتيح حقيقية في الملف ده نفسه لو هترفعه
-   // على GitHub — استخدم config.local.js.
+   // ⚠️ المفتاح اللي تحت ده هو الـ anon public key — مفتاح عام
+   // بالتصميم (أي حد يقدر يشوفه من كود التطبيق) وحماية البيانات
+   // بتيجي من سياسات RLS في قاعدة البيانات، مش من إخفاء المفتاح.
+   // لكن متكتبش هنا أبدًا كلمة سر قاعدة البيانات ولا الـ service_role
+   // key — دول أسرار ومكانهم في لوحة Supabase بس.
+   // المشروع المتوصّل: mandoub (Frankfurt) — شوف README.
    ============================================================ */
 
 (function () {
@@ -35,8 +39,8 @@
   var injected = (typeof window !== 'undefined' && window.DELIVERY_INJECTED_CONFIG) || {};
 
   window.DELIVERY_CONFIG = {
-    supabaseUrl: injected.supabaseUrl || '',
-    supabaseAnonKey: injected.supabaseAnonKey || ''
+    supabaseUrl: injected.supabaseUrl || 'https://xvjvpzavajflzeacvxob.supabase.co',
+    supabaseAnonKey: injected.supabaseAnonKey || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh2anZwemF2YWpmbHplYWN2eG9iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MDc3NTUsImV4cCI6MjExMTQ4Mzc1NX0.DTSp4fJS3eVCduG8zY35CHfYrU_dJMmyu34RveSn4dM'
   };
 
   // التطبيق يعتبر نفسه "متصل سحابيًا" بس لو القيمتين موجودين.

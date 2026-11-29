@@ -10,6 +10,15 @@
 -- ملاحظات مهمة:
 --   - الأعمدة هنا مطابقة للي بيستخدمه app.js في دالة syncOutbox()
 --     — متضيفش أعمدة من عندك من غير ما تعدّل الكود.
+--   - المعرّفات (id وكل أعمدة الربط) من نوع text مش uuid، لأن
+--     التطبيق بيولّد المعرّفات بنفسه محليًا بصيغة 'id-...' —
+--     لو كانت uuid كان الـ upsert هيفشل (400) على كل سجل.
+--   - ⚠️ لو نفّذت نسخة قديمة من الملف ده (بأعمدة uuid) في
+--     مشروع موجود: امسح الجداول العشرة الأول
+--     (drop table ... cascade) وبعدين نفّذ الملف ده كامل من
+--     جديد — الجداول فاضية في المشروع الجديد فمفيش بيانات هتضيع.
+--     مع البلوك ده بيتنفذ GRANT للـ REST API (من غيره المزامنة
+--     بتاخد 401 permission denied على كل الجداول).
 --   - ⚠️ المصادقة الحقيقية لازم تتنقل لـ Supabase Auth.
 --     عمود password_hash هنا مؤقت للنسخة التجريبية المحلية
 --     (هاش SHA-256 بسيط) ومش أمان إنتاجي — لما تفعّل Supabase
@@ -49,13 +58,13 @@
 -- متطبيعة، فـ "إسلام" و"اسلام" و"ISLAM" مينفعوش يبقوا 3
 -- حسابات مختلفة.
 create table if not exists users (
-  id uuid primary key default gen_random_uuid(),
+  id text primary key,
   username text unique not null,
   display_name text not null,
   password_hash text,                 -- مؤقت (تجريبي) — يُحذف مع Supabase Auth
   role text not null default 'courier'
     check (role in ('main_admin', 'admin', 'sub_admin', 'courier')),
-  parent_id uuid references users(id) on delete set null,
+  parent_id text references users(id) on delete set null,
   phone text,
   vehicle_type text default 'motorcycle' check (vehicle_type in ('motorcycle', 'car')),
   active boolean not null default true,
@@ -89,7 +98,7 @@ alter table users add constraint users_role_check
 -- district: المنطقة / الحي (للترتيب بالدور) — الكود البريدي مش مطلوب أبدًا
 -- landmark: علامة مميزة للعنوان (أساسي في مصر)
 create table if not exists parcels (
-  id uuid primary key default gen_random_uuid(),
+  id text primary key,
   awb text,                            -- رقم الشحنة / الباركود (لو موجود)
   recipient_name text not null,
   recipient_phone text,
@@ -112,9 +121,9 @@ create table if not exists parcels (
   rejection_custom text,                -- السبب اليدوي مع "غير ذلك"
   delivery_date date,                   -- تاريخ التسليم للعميل
   received_date date,                   -- تاريخ الاستلام من الشركة
-  assigned_to uuid references users(id) on delete set null,
-  handed_to uuid references users(id) on delete set null,
-  created_by uuid references users(id) on delete set null,
+  assigned_to text references users(id) on delete set null,
+  handed_to text references users(id) on delete set null,
+  created_by text references users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -123,10 +132,10 @@ create table if not exists parcels (
 -- كل مرة أدمن يسلّم طرود لمندوب (أو لمندوب فرعي) بتتسجل هنا،
 -- عشان آخر اليوم يتحسب "كل واحد المفروض يجيب كام".
 create table if not exists assignments (
-  id uuid primary key default gen_random_uuid(),
-  parcel_id uuid not null references parcels(id) on delete cascade,
-  from_user_id uuid references users(id) on delete set null,
-  to_user_id uuid not null references users(id) on delete cascade,
+  id text primary key,
+  parcel_id text not null references parcels(id) on delete cascade,
+  from_user_id text references users(id) on delete set null,
+  to_user_id text not null references users(id) on delete cascade,
   assigned_at timestamptz not null default now()
 );
 
@@ -135,9 +144,9 @@ create table if not exists assignments (
 -- مع الوقت والـ GPS لحظة الفعل (مش لحظة المزامنة) وصورة إثبات لو فيه.
 -- attempts: رقم المحاولة (1، 2، 3...) — بعد 2-3 محاولات فاشلة الطرد بيرجع
 create table if not exists delivery_events (
-  id uuid primary key default gen_random_uuid(),
-  parcel_id uuid not null references parcels(id) on delete cascade,
-  user_id uuid references users(id) on delete set null,
+  id text primary key,
+  parcel_id text not null references parcels(id) on delete cascade,
+  user_id text references users(id) on delete set null,
   status text not null,                 -- 'delivered' / 'rejected' / 'failed' / 'rescheduled' / 'returned'
   failure_reason text,
   rejection_reason text,
@@ -158,8 +167,8 @@ create table if not exists delivery_events (
 -- ملحوظة: البنزين مش مصروف عادي هنا — بيتسجل في fuel_logs وبيتحسب
 -- من الكيلومترات (fuel_logs)، عشان ميتخصمش مرتين.
 create table if not exists expenses (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references users(id) on delete cascade,
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
   category text not null,
   amount numeric not null,
   note text,
@@ -172,8 +181,8 @@ create table if not exists expenses (
 -- كل تعبئة: لترات + مبلغ + قراءة العداد. التطبيق بيحسب
 -- كم/لتر الحقيقي = الكيلومترات بين تعبئتين ÷ اللترات.
 create table if not exists fuel_logs (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references users(id) on delete cascade,
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
   litres numeric,
   amount numeric,
   price_per_litre numeric,
@@ -194,8 +203,8 @@ create table if not exists fuel_logs (
 -- ملحوظة: الـ PWA مبيقدرش يتتبع GPS في الخلفية بشكل موثوق لما
 -- المتصفح يتقفل أو الموبايل ينام — التتبع شغال والمشوار مفتوح بس.
 create table if not exists trips (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references users(id) on delete cascade,
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
   vehicle_type text not null default 'motorcycle',
   started_at timestamptz not null default now(),
   ended_at timestamptz,
@@ -215,7 +224,7 @@ create table if not exists trips (
 -- monthly_depreciation: بديل شهري لو الأرقام دي مش معروفة
 -- fee_per_parcel: أجر الطرد (بيحدده المشغّل — مفيش سعر مخترع)
 create table if not exists vehicle_settings (
-  user_id uuid primary key references users(id) on delete cascade,
+  user_id text primary key references users(id) on delete cascade,
   vehicle_type text not null default 'motorcycle',
   fuel_type text not null default '92',
   fuel_price_per_litre numeric not null default 22.25,
@@ -241,7 +250,7 @@ create table if not exists app_settings (
 
 -- ---------- العملاء المحفوظين ----------
 create table if not exists customers (
-  id uuid primary key default gen_random_uuid(),
+  id text primary key,
   name text not null,
   phone text not null,
   address text,
@@ -249,7 +258,7 @@ create table if not exists customers (
   village text,
   village_custom text,
   governorate text default 'المنوفية',
-  created_by uuid references users(id) on delete set null,
+  created_by text references users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -314,3 +323,11 @@ alter table parcels add column if not exists village text;
 alter table parcels add column if not exists village_custom text;
 alter table parcels add column if not exists total_amount numeric not null default 0;
 alter table parcels add column if not exists received_date date;
+
+-- ---------- صلاحيات الـ REST API ----------
+-- لازم: سياسات RLS لوحدها مش كفاية — PostgREST بيرفض أي جدول
+-- من غير GRANT صريح لدور anon. من غير البلوك ده التطبيق بياخد
+-- 401 permission denied على كل الجداول والمزامنة مبتشتغلش.
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
