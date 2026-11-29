@@ -1,0 +1,28 @@
+# حارس مجاني لمشروع Supabase "mandoub" (جولة 9، بند 66):
+# المشروع المجاني بيتوقف (pause) بعد 7 أيام من غير استخدام،
+# فالـ workflow ده بيعمل طلب حقيقي لقاعدة البيانات كل 4 أيام
+# (قراءة صف واحد من جدول users) عشان المشروع يفضل صاحي.
+# المفتاح المستخدم هو الـ anon key العام — نفس اللي في config.js —
+# ومش سرّي، فمفيش secrets هنا. ده مش ضمان 100%: Supabase
+# بتقول إن "شوية طلبات على قاعدة البيانات كل أسبوع" كفاية،
+# والاستخدام اليومي الحقيقي من المناديب هو الحارس الأساسي.
+# وGitHub بيوقف الـ schedules بعد 60 يوم من غير أي نشاط في
+# الريبو — أي push/commit بيشغّلها تاني. والخطة المدفوعة
+# (Pro بـ 25$/شهر) بتلغي الإيقاف خالص.
+name: Supabase keep-alive (mandoub)
+
+on:
+  schedule:
+    - cron: '0 3 */4 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase (real DB query)
+        run: |
+          code=$(curl -s -o /tmp/keepalive.json -w "%{http_code}" "https://xvjvpzavajflzeacvxob.supabase.co/rest/v1/users?select=id&limit=1" -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh2anZwemF2YWpmbHplYWN2eG9iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MDc3NTUsImV4cCI6MjExMTQ4Mzc1NX0.DTSp4fJS3eVCduG8zY35CHfYrU_dJMmyu34RveSn4dM" -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh2anZwemF2YWpmbHplYWN2eG9iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MDc3NTUsImV4cCI6MjExMTQ4Mzc1NX0.DTSp4fJS3eVCduG8zY35CHfYrU_dJMmyu34RveSn4dM" -H "Accept: application/json")
+          echo "HTTP status: $code"
+          cat /tmp/keepalive.json
+          test "$code" = "200"
