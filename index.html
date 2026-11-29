@@ -283,6 +283,7 @@
           <p class="muted" id="parcel-edit-status"></p>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="btn btn-secondary" id="parcel-edit-revert" hidden>↩️ تراجع عن الحالة (رجّعها معلقة)</button>
+            <button type="button" class="btn btn-danger" id="parcel-edit-delete">🗑️ مسح الشحنة دي</button>
             <button type="button" class="btn btn-secondary" id="parcel-edit-cancel">✖️ إلغاء التعديل</button>
           </div>
         </div>
@@ -683,6 +684,11 @@
     <!-- ===== شحناتي: كل شحناتي — رقم + اسم + تليفون + الحالة ===== -->
     <section class="screen" data-screen="my-parcels" id="screen-my-parcels" aria-label="شحناتي">
       <h2>📦 شحناتي</h2>
+      <p class="home-date" id="my-parcels-date-line">—</p>
+      <div class="home-date-row">
+        <label for="my-parcels-date">التاريخ</label>
+        <input type="date" id="my-parcels-date" name="date" lang="ar">
+      </div>
       <div class="stat-grid" id="my-parcels-summary"></div>
       <div>
         <label for="my-parcels-search">🔍 ابحث في شحناتي</label>

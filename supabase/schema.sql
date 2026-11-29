@@ -123,6 +123,7 @@ create table if not exists parcels (
   rejection_reason text,               -- مفتاح سبب الرفض (من الخمسة أو 'other')
   rejection_custom text,                -- السبب اليدوي مع "غير ذلك"
   delivery_date date,                   -- تاريخ التسليم للعميل
+  rescheduled_from date,                -- يوم التأجيل الأصلي (لو اتأجلت) — جولة 8
   received_date date,                   -- تاريخ الاستلام من الشركة
   assigned_to text references users(id) on delete set null,
   handed_to text references users(id) on delete set null,
@@ -326,6 +327,7 @@ alter table parcels add column if not exists village text;
 alter table parcels add column if not exists village_custom text;
 alter table parcels add column if not exists total_amount numeric not null default 0;
 alter table parcels add column if not exists received_date date;
+alter table parcels add column if not exists rescheduled_from date; -- جولة 8: يوم التأجيل الأصلي
 
 -- ---------- صلاحيات الـ REST API ----------
 -- لازم: سياسات RLS لوحدها مش كفاية — PostgREST بيرفض أي جدول

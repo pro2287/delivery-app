@@ -346,6 +346,29 @@
   function parcelDay(p) {
     return p.delivery_date || (p.created_at || '').slice(0, 10);
   }
+  /* ---------- جولة 8 — بند 62: شحناتي باليوم ----------
+     الشحنة تبع يوم بتاريخ تسليمها (parcelDay)، والمؤجلة تبع يوم التأجيل
+     كمان (rescheduled_from) لحد ما ييجي يومها — ففي يوم التأجيل تظهر
+     كمؤجلة، وفي يومها ترجع معلقة عادية (flipRescheduledDue بيقلبها
+     pending تلقائي لما تاريخها ييجي). */
+  function parcelDayMatches(p, dayISO) {
+    return parcelDay(p) === dayISO || (p.status === 'rescheduled' && p.rescheduled_from === dayISO);
+  }
+  function flipRescheduledDue() {
+    var today = todayISO();
+    return dbGetAll('parcels').then(function (parcels) {
+      var due = parcels.filter(function (p) { return p.status === 'rescheduled' && parcelDay(p) && parcelDay(p) <= today; });
+      if (!due.length) return 0;
+      var chain = Promise.resolve();
+      due.forEach(function (p) {
+        chain = chain.then(function () {
+          p.status = 'pending'; p.updated_at = new Date().toISOString();
+          return saveRecord('parcels', p);
+        });
+      });
+      return chain.then(function () { return due.length; });
+    });
+  }
   var FAILURE_LABEL = {
     not_available: 'محدش موجود', unreachable: 'العميل مش بيرد', wrong_address: 'العنوان ناقص / غلط',
     refused: 'العميل رفض', cod_not_ready: 'فلوس التحصيل مش جاهزة', closed: 'المكان مقفول',
@@ -1129,7 +1152,7 @@
   // أي حقل محلي زيادة (مثل _route_order) مبيتبعتش عشان الـ upsert ميفشلش.
   var SYNC_COLUMNS = {
     users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'active', 'created_at', 'code'],
-    parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'village', 'village_custom', 'lat', 'lng', 'parcel_value', 'cod_amount', 'total_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'received_date', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
+    parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'village', 'village_custom', 'lat', 'lng', 'parcel_value', 'cod_amount', 'total_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'received_date', 'rescheduled_from', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
     assignments: ['id', 'parcel_id', 'from_user_id', 'to_user_id', 'assigned_at'],
     events: ['id', 'parcel_id', 'user_id', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'cod_collected', 'note', 'photo_data', 'lat', 'lng', 'event_at', 'synced_at'],
     expenses: ['id', 'user_id', 'category', 'amount', 'note', 'receipt_photo', 'expense_date', 'created_at'],
@@ -1383,7 +1406,7 @@
     return loadUiText().then(function () {
       return ensureMainAdmin().then(function (users) {
         return loadCurrentUser().then(function (me) {
-          if (me) { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); return; }
+          if (me) { return flipRescheduledDue().then(function () { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); }); }
           // مش مسجّل دخول: الصفحة الرئيسية (الاسم + رسمة + زرارين بس)
           showScreen('landing'); updateSyncBadge();
         });
@@ -1465,19 +1488,22 @@
     if (line) line.textContent = '📅 اليوم: ' + fmtDateDMY(dashDate) + ' — ' + niceDate(dashDate);
     var uline = $('#dash-user-line');
     if (uline) uline.textContent = '👤 ' + (currentUser.display_name || currentUser.username || '');
-    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
+    flipRescheduledDue().then(function () {
+      return Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]);
+    }).then(function (all) {
       if (token !== dashRenderToken) return; // رسم أحدث بدأ — متكتبش فوقه
       var users = all[0], parcels = all[1], events = all[2];
       var mine = visibleParcels(currentUser, users, parcels);
-      var list = mine.filter(function (p) { return parcelDay(p) === dashDate; });
+      var list = mine.filter(function (p) { return parcelDayMatches(p, dashDate); });
       var delivered = list.filter(function (p) { return p.status === 'delivered'; });
       var rejected = list.filter(function (p) { return p.status === 'rejected'; });
       var rescheduled = list.filter(function (p) { return p.status === 'rescheduled'; });
       var pending = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
       var returned = list.filter(function (p) { return p.status === 'returned'; });
-      // المفروض تستلم: إجمالي مبالغ شحنات اليوم (من غير المرتجع)
+      // المفروض تستلم: إجمالي مبالغ شحنات اليوم (من غير المرتجع والمؤجلة —
+      // المؤجلة مش هتتلم النهاردة، هتتلم في يومها)
       var toCollect = 0;
-      list.forEach(function (p) { if (p.status !== 'returned') toCollect += totalOf(p); });
+      list.forEach(function (p) { if (p.status !== 'returned' && p.status !== 'rescheduled') toCollect += totalOf(p); });
       // اتحصّل فعلًا: من أحداث التسليم في اليوم ده
       var collected = 0;
       events.forEach(function (e) {
@@ -1742,7 +1768,9 @@
   function renderPending() {
     if (!currentUser) return;
     var token = ++pendingRenderToken;
-    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+    flipRescheduledDue().then(function () {
+      return Promise.all([dbGetAll('users'), dbGetAll('parcels')]);
+    }).then(function (all) {
       if (token !== pendingRenderToken) return; // رسم أحدث بدأ — متكتبش فوقه
       var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
       // الناقص الأول (مستلم/متوزع ولسه مخلصش)، وبعدين المرفوضة
@@ -1938,7 +1966,7 @@
         event_at: new Date().toISOString(), synced_at: null
       };
       p.status = status;
-      if (status === 'rescheduled') p.delivery_date = addDaysISO(parcelDay(p), 1);
+      if (status === 'rescheduled') { p.rescheduled_from = parcelDay(p); p.delivery_date = addDaysISO(parcelDay(p), 1); }
       p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
     }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
@@ -2009,7 +2037,7 @@
       };
       p.status = 'pending';
       p.failure_reason = ''; p.rejection_reason = ''; p.rejection_custom = '';
-      p.return_reason = ''; p.return_custom = '';
+      p.return_reason = ''; p.return_custom = ''; p.rescheduled_from = '';
       p.delivery_date = todayISO();
       p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
@@ -2205,6 +2233,7 @@
         if (status === 'rescheduled') {
           // هتطلع بكرة ولا بتاريخ تاني؟ — التاريخ من الخانة (بكرة افتراضي)
           reschedDate = ($('#pd-reschedule-date') || {}).value || addDaysISO(parcelDay(p), 1);
+          p.rescheduled_from = parcelDay(p);
           p.delivery_date = reschedDate;
         }
         p.updated_at = new Date().toISOString();
@@ -2546,7 +2575,7 @@
         cod_collected: 0, note: 'اتأجلت لـ ' + dateISO, photo_data: '', lat: null, lng: null,
         event_at: new Date().toISOString(), synced_at: null
       };
-      p.status = 'rescheduled'; p.delivery_date = dateISO; p.updated_at = new Date().toISOString();
+      p.status = 'rescheduled'; p.rescheduled_from = parcelDay(p); p.delivery_date = dateISO; p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
     }).then(function () { renderMyParcels(); renderDashboard(); });
   }
@@ -2563,6 +2592,8 @@
   var myParcelsAction = {}; // parcelId -> { mode, reason, custom, postponeChoice, postponeDate }
   var myParcelsFilter = 'all';
   var myParcelsSearch = '';
+  var myParcelsDate = todayISO(); // التاريخ المختار في شحناتي (افتراضي النهاردة)
+  var myParcelsDateTouched = false; // المستخدم اختار تاريخ بنفسه في شحناتي؟
   function myParcelsMatches(p, q) {
     if (!q) return true;
     var hay = [p.recipient_name, p.recipient_phone, p.address, villageLabel(p), p.district, p.awb].filter(Boolean).join(' ');
@@ -2574,11 +2605,11 @@
     $$('#my-parcels-filter .chip').forEach(function (c) { c.setAttribute('aria-pressed', String(c.dataset.filter === f)); });
     renderMyParcels();
   }
-  /* ---------- مسح شحنة واحدة يدويًا من "شحناتي" (جولة 7 — بند 61) ----------
-     شغله اللي دخّله بإيده بيمسحه هو بنفسه بس، واحدة واحدة: تأكيد
-     باسم الشحنة، والمسح يشيل الشحنة دي بس + أحداثها وتعييناتها
-     (وبيتزامن المسح للسحابة بأمر delete) — وميمسش أي شحنة تانية.
-     العميل نفسه مبيتمسحش (ممكن يكون ليه شحنات تانية). */
+  /* ---------- مسح شحنة واحدة يدويًا (جولة 7 — بند 61، عدّله بند 64) ----------
+     شغله اللي دخّله بإيده بيمسحه هو بنفسه بس، واحدة واحدة — من جوه فورم
+     التعديل بس (مش من صف شحناتي): تأكيد باسم الشحنة، والمسح يشيل الشحنة
+     دي بس + أحداثها وتعييناتها (وبيتزامن المسح للسحابة بأمر delete) —
+     وميمسش أي شحنة تانية. العميل نفسه مبيتمسحش (ممكن يكون ليه شحنات تانية). */
   function deleteOneParcel(parcelId) {
     return dbGet('parcels', parcelId).then(function (p) {
       if (!p) return false;
@@ -2602,19 +2633,28 @@
 
   function renderMyParcels() {
     if (!currentUser) return;
-    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+    // لو المستخدم لسه مختارش تاريخ في شحناتي، ابدأ بتاريخ الرئيسية
+    // (هو ده اللي اختاره هناك — لو مغيرش حاجة يبقى النهاردة).
+    if (!myParcelsDateTouched) myParcelsDate = dashDate;
+    var dd = $('#my-parcels-date');
+    if (dd) { if (!dd.value || dd.value !== myParcelsDate) dd.value = myParcelsDate; }
+    var dline = $('#my-parcels-date-line');
+    if (dline) dline.textContent = '📅 اليوم: ' + fmtDateDMY(myParcelsDate) + ' — ' + niceDate(myParcelsDate);
+    flipRescheduledDue().then(function () {
+      return Promise.all([dbGetAll('users'), dbGetAll('parcels')]);
+    }).then(function (all) {
       var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
-      var today = todayISO();
-      var dayList = parcels.filter(function (p) { return parcelDay(p) === today; });
+      var dayList = parcels.filter(function (p) { return parcelDayMatches(p, myParcelsDate); });
       function sum(arr) { var t = 0; arr.forEach(function (p) { t += totalOf(p); }); return t; }
       var delivered = dayList.filter(function (p) { return p.status === 'delivered'; });
       var pending = dayList.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
       var rejected = dayList.filter(function (p) { return p.status === 'rejected'; });
       var rescheduled = dayList.filter(function (p) { return p.status === 'rescheduled'; });
       var returned = dayList.filter(function (p) { return p.status === 'returned'; });
+      var totalLbl = myParcelsDate === todayISO() ? 'إجمالي شحنات اليوم' : 'إجمالي شحنات ' + fmtDateDMY(myParcelsDate);
       var sumEl = $('#my-parcels-summary');
       if (sumEl) sumEl.innerHTML =
-        '<button type="button" class="stat stat-btn" data-my-summary-filter="all"><div class="num">' + fmtInt(dayList.length) + '</div><div class="lbl">إجمالي شحنات اليوم</div></button>' +
+        '<button type="button" class="stat stat-btn" data-my-summary-filter="all"><div class="num">' + fmtInt(dayList.length) + '</div><div class="lbl">' + esc(totalLbl) + '</div></button>' +
         '<button type="button" class="stat stat-btn green" data-my-summary-filter="delivered"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">تم التسليم ✓</div></button>' +
         '<button type="button" class="stat stat-btn amber" data-my-summary-filter="pending"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></button>' +
         '<button type="button" class="stat stat-btn red" data-my-summary-filter="rejected"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div></button>' +
@@ -2622,7 +2662,9 @@
         '<button type="button" class="stat stat-btn" data-my-summary-filter="returned"><div class="num">' + fmtInt(returned.length) + '</div><div class="lbl">مرتجع</div></button>';
       $$('#my-parcels-summary [data-my-summary-filter]').forEach(function (b) { b.addEventListener('click', function () { setMyParcelsFilter(b.dataset.mySummaryFilter); }); });
       parcels.sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); });
-      var list = parcels.filter(function (p) {
+      // القايمة شحنات اليوم المختار بس (تاريخ التسليم أو يوم التأجيل) —
+      // المسلّمة من يوم تاني متظهرش هنا (تتشاف من التقرير أو بتاريخ يومها).
+      var list = parcels.filter(function (p) { return parcelDayMatches(p, myParcelsDate); }).filter(function (p) {
         if (myParcelsFilter === 'delivered') return p.status === 'delivered';
         if (myParcelsFilter === 'pending') return p.status === 'pending' || p.status === 'assigned';
         if (myParcelsFilter === 'rejected') return p.status === 'rejected';
@@ -2631,7 +2673,9 @@
         return true;
       }).filter(function (p) { return myParcelsMatches(p, myParcelsSearch); });
       var countEl = $('#my-parcels-count');
-      if (countEl) countEl.textContent = 'عندك ' + parcels.length + ' شحنة — دوس على الشحنة وعلّم عليها (تسليم / رفض / مرتجع / تأجيل / تعليق).';
+      if (countEl) countEl.textContent = 'عندك ' + fmtInt(dayList.length) + ' شحنة في ' + (myParcelsDate === todayISO() ? 'النهاردة' : fmtDateDMY(myParcelsDate)) + ' — دوس على الشحنة وعلّم عليها (تسليم / رفض / مرتجع / تأجيل / تعليق).';
+      var emptyEl = $('#my-parcels-empty');
+      if (emptyEl) emptyEl.textContent = dayList.length ? '' : (myParcelsDate === todayISO() ? 'لسه مفيش شحنات — ضيف شحنة من تاب «إضافة شحنة».' : 'مفيش شحنات في التاريخ ده.');
       var ul = $('#my-parcels-list');
       ul.innerHTML = list.map(function (p, i) {
         var n = i + 1;
@@ -2650,11 +2694,11 @@
           head += '<div class="pr-line3">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
         }
         // 43) اللي خلصت: تعديل (يفتح الفورم مملي) + تراجع (ترجع معلقة)
+        // (بند 64: المسح مش في الصف — المسح جوه فورم التعديل بس)
         if (isDone) return head +
           '<div class="my-row-actions">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-revert="' + p.id + '">↩️ تراجع</button>' +
-          '<button type="button" class="btn btn-danger btn-sm" data-my-delete="' + p.id + '">🗑️ مسح</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-open="' + p.id + '">فتح الشحنة</button>' +
           '</div></li>';
         var box = '';
@@ -2699,13 +2743,11 @@
           '<button type="button" class="btn btn-orange btn-sm" data-my-postpone="' + p.id + '">🕐 تأجيل</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-hold="' + p.id + '">⏳ تعليق</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button>' +
-          '<button type="button" class="btn btn-danger btn-sm" data-my-delete="' + p.id + '">🗑️ مسح</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-open="' + p.id + '">فتح الشحنة</button>' +
           '</div>' + box + '</li>';
       }).join('');
       $('#my-parcels-empty').style.display = list.length ? 'none' : '';
       $$('#my-parcels-list [data-my-edit]').forEach(function (b) { b.addEventListener('click', function () { openParcelEdit(b.dataset.myEdit); }); });
-      $$('#my-parcels-list [data-my-delete]').forEach(function (b) { b.addEventListener('click', function () { deleteOneParcel(b.dataset.myDelete); }); });
       $$('#my-parcels-list [data-my-revert]').forEach(function (b) { b.addEventListener('click', function () { revertParcelStatus(b.dataset.myRevert); }); });
       $$('#my-parcels-list [data-my-delivered]').forEach(function (b) { b.addEventListener('click', function () { quickMark(b.dataset.myDelivered, 'delivered'); }); });
       $$('#my-parcels-list [data-my-open]').forEach(function (b) { b.addEventListener('click', function () { currentParcelId = b.dataset.myOpen; showScreen('parcel-detail'); }); });
@@ -2739,10 +2781,12 @@
     var long = $('#account-date-long');
     if (long) long.textContent = niceDate(accountDate);
     var out = $('#account-output');
-    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
+    flipRescheduledDue().then(function () {
+      return Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]);
+    }).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2];
       var mine = visibleParcels(currentUser, users, parcels);
-      var list = mine.filter(function (p) { return parcelDay(p) === accountDate; });
+      var list = mine.filter(function (p) { return parcelDayMatches(p, accountDate); });
       function sum(arr) { var s = 0; arr.forEach(function (p) { s += totalOf(p); }); return s; }
       var delivered = list.filter(function (p) { return p.status === 'delivered'; });
       var rescheduled = list.filter(function (p) { return p.status === 'rescheduled'; });
@@ -3925,6 +3969,18 @@
     // أدوات التعديل في فورم الشحنة (بتظهر في وضع التعديل بس)
     var per = $('#parcel-edit-revert');
     if (per) per.addEventListener('click', function () { var id = editingParcelId; if (!id) return; resetParcelFormMode(); revertParcelStatus(id); setTimeout(function () { showScreen('my-parcels'); }, 100); });
+    // بند 64: المسح جوه فورم التعديل بس (مش في صف شحناتي) — نفس تأكيد
+    // المسح باسم الشحنة ومبلغها، وبيشيل الشحنة دي بس + أحداثها وتعييناتها
+    var ped = $('#parcel-edit-delete');
+    if (ped) ped.addEventListener('click', function () {
+      var id = editingParcelId; if (!id) return;
+      deleteOneParcel(id).then(function (ok) {
+        if (!ok) return;
+        resetParcelFormMode();
+        var f = $('#parcel-form'); if (f) f.reset();
+        showScreen('my-parcels');
+      });
+    });
     var pec = $('#parcel-edit-cancel');
     if (pec) pec.addEventListener('click', function () { resetParcelFormMode(); var f = $('#parcel-form'); if (f) f.reset(); showScreen('my-parcels'); });
 
@@ -3939,6 +3995,14 @@
       dashDate = $('#dash-date').value || todayISO();
       shipmentsDate = dashDate;
       renderDashboard();
+    });
+
+    // شحناتي: تغيير التاريخ — العدادات والقايمة يمشوا على اليوم المختار
+    var mpd = $('#my-parcels-date');
+    if (mpd) mpd.addEventListener('change', function () {
+      myParcelsDate = mpd.value || todayISO();
+      myParcelsDateTouched = true;
+      renderMyParcels();
     });
 
     // شحنات اليوم: تغيير التاريخ + ترتيب + مابس
