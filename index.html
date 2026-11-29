@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b2239">
-  <meta name="description" content="دليفري المندوب — منظم شخصي لمندوب الشحن: استلام طرود، تسليم وتعليم، حساب تكاليف البنزين والصيانة والإهلاك وصافي المكسب. يشتغل أوفلاين.">
-  <title>دليفري المندوب</title>
+  <meta name="description" content="مندوب — منظم شخصي لمندوب الشحن: استلام طرود، تسليم وتعليم، حساب تكاليف البنزين والصيانة والإهلاك وصافي المكسب. يشتغل أوفلاين.">
+  <title>مندوب</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -16,9 +16,9 @@
   <!-- ===== Header ===== -->
   <header class="app-header">
     <div class="logo">
-      <img src="icon.svg" alt="شعار دليفري المندوب" width="44" height="44">
+      <img src="icon-192.png" alt="شعار مندوب" width="44" height="44">
       <div>
-        <h1 id="app-name">دليفري المندوب</h1>
+        <h1 id="app-name">مندوب</h1>
         <span class="tagline" id="app-tagline">استلم • سلّم • علّم • احسب فلوسك</span>
       </div>
     </div>
@@ -40,8 +40,8 @@
     <!-- ===== Landing: اسم التطبيق + رسمة + زرارين بس (من غير أي خانات) ===== -->
     <section class="screen" data-screen="landing" id="screen-landing" aria-label="الصفحة الرئيسية">
       <div class="landing-hero">
-        <img src="icon.svg" alt="شعار دليفري المندوب" width="120" height="120" class="landing-logo">
-        <h2 id="landing-name">دليفري المندوب</h2>
+        <img src="icon-512.png" alt="شعار مندوب" width="120" height="120" class="landing-logo">
+        <h2 id="landing-name">مندوب</h2>
         <p class="muted" id="landing-tagline">استلم • سلّم • علّم • احسب فلوسك</p>
         <p class="landing-illustration" aria-hidden="true">📦🏍️🗺️</p>
         <button type="button" class="btn btn-block" data-goto="login">تسجيل دخول</button>
@@ -104,42 +104,31 @@
       <p class="muted">بعد ما تعمل الحساب، الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها تدخل بنفس اسم المستخدم وكلمة السر.</p>
     </section>
 
-    <!-- ===== Home / dashboard ===== -->
-    <section class="screen" data-screen="home" id="screen-home" aria-label="الصفحة الرئيسية">
-      <h2 id="home-hello">أهلاً بيك</h2>
-      <p class="muted" id="home-role">—</p>
-      <div id="home-summary"></div>
-
-      <div class="home-grid">
-        <button type="button" class="home-btn primary" data-goto="shipments">
-          <span class="ico">📦</span><span class="label" data-ui-key="shipments_label">شحنات اليوم</span><span class="sub">اختار التاريخ ودخّل الشحنات</span>
-        </button>
-        <button type="button" class="home-btn" data-goto="pending">
-          <span class="ico">⏳</span><span class="label" data-ui-key="pending_label">الحاجات المعلّقة</span><span class="sub"><span id="home-pending-count">0</span> مرفوضة ومستنية</span>
-        </button>
-        <button type="button" class="home-btn" data-goto="reports">
-          <span class="ico">💰</span><span class="label" data-ui-key="reports_label">حساب اليوم والتقارير</span><span class="sub">كسبت كام؟ وناقص إيه؟</span>
-        </button>
-        <button type="button" class="home-btn" data-goto="costs" id="home-costs-btn">
-          <span class="ico">🛣️</span><span class="label" data-ui-key="costs_label">تكاليفي</span><span class="sub">مشوار • بنزين • صيانة</span>
-        </button>
-        <button type="button" class="home-btn" data-goto="assign" id="home-assign-btn">
-          <span class="ico">🤝</span><span class="label">وزّع طرود</span><span class="sub">سلّم لمناديب تحتك</span>
-        </button>
-        <button type="button" class="home-btn" data-goto="users" id="home-users-btn">
-          <span class="ico">👥</span><span class="label">المناديب والمستخدمين</span><span class="sub">شجرة الأدمن</span>
-        </button>
-      </div>
-
+    <!-- ===== تحليلات اليوم: أول شاشة بعد الدخول (مفيش صفحة رئيسية) ===== -->
+    <section class="screen" data-screen="home" id="screen-home" aria-label="تحليلات اليوم">
+      <h2>📊 تحليلات اليوم</h2>
+      <p class="muted" id="dash-hello">—</p>
       <div class="card">
-        <h3>📌 فاكر؟ التطبيق ده ليك انت بس</h3>
-        <p>مش تطبيق شركة ولا عميل — العميل مش بيكتب حاجة هنا. انت اللي بتسجل وبتعلم، والتطبيق بيحسب لك فلوسك وتكاليفك.</p>
+        <div>
+          <label for="dash-date">التاريخ</label>
+          <input type="date" id="dash-date" name="date">
+        </div>
+        <div class="stat-grid" id="dash-stats"></div>
+        <div id="dash-money"></div>
+      </div>
+      <button type="button" class="btn btn-block" data-goto="parcel-add">➕ أضف شحنات اليوم</button>
+      <div class="chip-row" aria-label="أقسام سريعة">
+        <button type="button" class="btn btn-secondary" data-goto="shipments"><span data-ui-key="shipments_label">شحنات اليوم</span></button>
+        <button type="button" class="btn btn-secondary" data-goto="pending"><span data-ui-key="pending_label">الحاجات المعلّقة</span></button>
+        <button type="button" class="btn btn-secondary" data-goto="reports"><span data-ui-key="reports_label">حساب اليوم والتقارير</span></button>
+        <button type="button" class="btn btn-secondary" data-goto="users">👥 المناديب</button>
+        <button type="button" class="btn btn-secondary" data-goto="settings">⚙️ الإعدادات</button>
       </div>
     </section>
 
     <!-- ===== Shipments of the day ===== -->
     <section class="screen" data-screen="shipments" id="screen-shipments" aria-label="شحنات اليوم">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2 data-ui-key="shipments_title">📦 شحنات اليوم</h2>
       <div class="card">
         <div>
@@ -159,16 +148,16 @@
 
     <!-- ===== Pending / held parcels ===== -->
     <section class="screen" data-screen="pending" id="screen-pending" aria-label="الحاجات المعلقة">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2 data-ui-key="pending_title">⏳ الحاجات المعلّقة</h2>
-      <p class="muted">دي الطرود المرفوضة — بتفضل معلّقة هنا لحد ما ترجّعها للشركة وتعلّم «تم الإعادة»، أو تشوف هتعمل فيها إيه.</p>
+      <p class="muted">دي الطرود اللي لسه مخلصتش: اللي لا اتسلمت ولا اترفضت (علّم عليها: اتسلمت / مرفوضة / تأجيل / إرجاع)، والمرفوضة اللي مستنية ترجع للشركة.</p>
       <ul id="pending-list" class="list"></ul>
       <p class="empty-state" id="pending-empty">مفيش حاجة معلّقة — كل الطرود مخلصة. 🎉</p>
     </section>
 
     <!-- ===== Costs hub: one job per screen, reached from here ===== -->
     <section class="screen" data-screen="costs" id="screen-costs" aria-label="تكاليفي">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>🛣️ تكاليفي</h2>
       <p class="muted">كل حاجة من دول شاشة لوحدها، وبس.</p>
       <div class="home-grid">
@@ -192,7 +181,7 @@
 
     <!-- ===== Parcels list ===== -->
     <section class="screen" data-screen="parcels" id="screen-parcels" aria-label="الطرود">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>الطرود</h2>
       <div class="chip-row" id="parcels-filter" role="group" aria-label="فلترة الطرود">
         <button type="button" class="chip" data-filter="today" aria-pressed="true">النهاردة</button>
@@ -267,9 +256,9 @@
           </div>
         </div>
         <div>
-          <label for="p-fee">أجرك عن الطرد ده (جنيه) — لو الشركة بتدفع لك لكل طرد</label>
+          <label for="p-fee">مقابل توصيل الشحنة (جنيه)</label>
           <input type="number" id="p-fee" name="fee" min="0" step="1" inputmode="numeric" placeholder="0">
-          <p class="field-note">لو فاضي، هيستخدم الأجر الافتراضي من صفحة «مركبتي والتكاليف».</p>
+          <p class="field-note">اكتب المبلغ اللي هتاخده مقابل توصيل الشحنة دي — عشان كل حاجة تتحسب في الآخر. لو فاضي، هيستخدم مقابل التوصيل الافتراضي من صفحة «مركبتي والتكاليف».</p>
         </div>
         <div class="row2">
           <div>
@@ -325,7 +314,7 @@
 
     <!-- ===== Barcode scan ===== -->
     <section class="screen" data-screen="scan" id="screen-scan" aria-label="مسح باركود">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>📷 مسح باركود</h2>
       <p class="muted">وجّه الكاميرا للباركود — كل مسحة بتعمل صوت وعدّاد. لو الكاميرا مش مدعومة، اكتب الرقم يدوي تحت.</p>
       <div class="card scan-box">
@@ -351,7 +340,7 @@
 
     <!-- ===== Assign parcels ===== -->
     <section class="screen" data-screen="assign" id="screen-assign" aria-label="توزيع الطرود">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>🤝 وزّع طرود</h2>
       <p class="muted">علّم على الطرود اللي عايز تسلّمها لمندوب تحتك، واختار المندوب. التطبيق هيحسب له تلقائي المفروض يجيب لك كام آخر اليوم.</p>
       <div class="card">
@@ -369,7 +358,7 @@
 
     <!-- ===== Users / tree ===== -->
     <section class="screen" data-screen="users" id="screen-users" aria-label="المناديب والمستخدمين">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>👥 المناديب والمستخدمين</h2>
       <p class="muted" id="users-note">كل واحد بيشوف شغله وشغل اللي تحته بس — والأدمن (إسلام) شايف الكل.</p>
       <div id="users-pending"></div>
@@ -404,7 +393,7 @@
 
     <!-- ===== Trip / GPS ===== -->
     <section class="screen" data-screen="trip" id="screen-trip" aria-label="مشوار جديد">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>🛣️ مشوار جديد</h2>
       <div class="card">
         <p class="note">⚠️ <b>مهم:</b> الـ PWA مبيقدرش يتتبع GPS في الخلفية بشكل موثوق لما المتصفح يتقفل أو الموبايل ينام — التتبع شغال والمشوار مفتوح بس، والتطبيق مفتوح قدامك. لو قفلت التطبيق، كمّل بعدّاد العربية أو بالإدخال اليدوي تحت.</p>
@@ -468,7 +457,7 @@
 
     <!-- ===== Fuel ===== -->
     <section class="screen" data-screen="fuel" id="screen-fuel" aria-label="بنزين">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>⛽ بنزين</h2>
       <p class="muted">كل تعبئة بتعلّم التطبيق استهلاكك الحقيقي (كم/لتر = الكيلومترات بين تعبئتين ÷ اللترات).</p>
       <div class="card" id="fuel-learned"></div>
@@ -514,7 +503,7 @@
 
     <!-- ===== Expenses ===== -->
     <section class="screen" data-screen="expenses" id="screen-expenses" aria-label="مصروف وصيانة">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>🔧 مصروف / صيانة</h2>
       <p class="muted">3 ضغطات بس: اختار الفئة، اكتب المبلغ، احفظ. صورة الإيصال اختيارية. مصاريف الصيانة (زيت / كاوتش / تصليح / صيانة) بتتحسب لكل كيلومتر بطريقة الفترة: إجمالي الصيانة في فترة ÷ الكيلومترات في نفس الفترة.</p>
       <form id="expense-form" class="card" novalidate>
@@ -558,7 +547,7 @@
 
     <!-- ===== Vehicle & costs ===== -->
     <section class="screen" data-screen="vehicle" id="screen-vehicle" aria-label="مركبتي والتكاليف">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>🏍️ مركبتي والتكاليف</h2>
       <p class="muted">اختيار المركبة بيغيّر حساب التكلفة مش الأيقونة بس. الأسعار هنا قابلة للتعديل — أسعار نوفمبر 2026 (92: 22.25، 95: 24.00، 80: 20.75، ديزل: 20.50 جنيه/لتر) دي لقطة تاريخية مش سعر ثابت.</p>
       <form id="vehicle-form" class="card" novalidate>
@@ -590,9 +579,9 @@
           <p class="field-note" id="v-kml-note"></p>
         </div>
         <div>
-          <label for="v-fee">أجرك الافتراضي لكل طرد متسلم (جنيه)</label>
+          <label for="v-fee">مقابل التوصيل الافتراضي لكل طرد متسلم (جنيه)</label>
           <input type="number" id="v-fee" name="fee" min="0" step="1" inputmode="numeric" placeholder="0">
-          <p class="field-note">الأجر بيتحدد من المشغّل — مفيش سعر مخترع هنا. لو صفر، التقرير هيقولك «حدد أجر الطرد».</p>
+          <p class="field-note">مقابل التوصيل بيتحدد من المشغّل — مفيش سعر مخترع هنا. لو صفر، التقرير هيقولك «حدد مقابل توصيل الطرد».</p>
         </div>
         <h3>الإهلاك (الاهلاك) — قيمة المركبة بتقل وهي شغالة</h3>
         <p class="muted">الطريقة الأولى (لكل كم): (سعر الشراء − سعر البيع المتوقع) ÷ العمر المتوقع بالكيلومتر. لو مش عارف الأرقام دي، استخدم البديل الشهري تحت.</p>
@@ -624,7 +613,7 @@
 
     <!-- ===== Reports / end of day ===== -->
     <section class="screen" data-screen="reports" id="screen-reports" aria-label="حساب اليوم">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2 data-ui-key="reports_title">💰 حساب اليوم والتقارير</h2>
       <div class="chip-row" id="report-tabs" role="group" aria-label="نوع التقرير">
         <button type="button" class="chip" data-tab="daily" aria-pressed="true">📅 تقرير يومي</button>
@@ -663,7 +652,7 @@
 
     <!-- ===== Settings / sync ===== -->
     <section class="screen" data-screen="settings" id="screen-settings" aria-label="الإعدادات والمزامنة">
-      <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
+      <button type="button" class="back-link" data-goto="home">← رجوع للتحليلات</button>
       <h2>⚙️ الإعدادات والمزامنة</h2>
       <div class="card" id="sync-card"></div>
       <div class="card">
@@ -711,7 +700,7 @@
 
   <!-- ===== Bottom nav ===== -->
   <nav class="bottom-nav" aria-label="التنقل الرئيسي">
-    <button type="button" data-goto="home" class="active" aria-label="الرئيسية"><span class="ico">🏠</span>الرئيسية</button>
+    <button type="button" data-goto="home" class="active" aria-label="تحليلات اليوم"><span class="ico">📊</span>تحليلات</button>
     <button type="button" data-goto="shipments" aria-label="شحنات اليوم"><span class="ico">📦</span>شحنات اليوم</button>
     <button type="button" data-goto="pending" aria-label="الحاجات المعلقة"><span class="ico">⏳</span>معلّق</button>
     <button type="button" data-goto="parcel-add" id="nav-parcel-add" aria-label="طرد جديد"><span class="ico">➕</span>طرد جديد</button>

@@ -1,12 +1,12 @@
-/* دليفري المندوب — Service Worker
+/* مندوب — Service Worker
    Cache-first for the app shell, network-first for everything else.
-   Cache name: delivery-courier-v7 (ارفع الرقم مع كل تعديل عشان
+   Cache name: delivery-courier-v9 (ارفع الرقم مع كل تعديل عشان
    النسخة القديمة متفضلش عايشة عند اللي معاهم اللينك).
    Registration is done from app.js, وبيفحص وجود تحديث على كل
    فتحة وكل 5 دقائق، وبيظهر بانر "تحديث جديد — حدّث" بدل ما
    يفضل ساكت يخدم نسخة قديمة أيام. */
 
-const CACHE_NAME = 'delivery-courier-v7';
+const CACHE_NAME = 'delivery-courier-v9';
 
 const APP_SHELL = [
   './',
@@ -15,7 +15,8 @@ const APP_SHELL = [
   './app.js',
   './config.js',
   './manifest.webmanifest',
-  './icon.svg'
+  './icon-512.png',
+  './icon-192.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -93,8 +94,8 @@ function offlineFallback(request) {
     return new Response(
       '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<title>دليفري المندوب — أوفلاين</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:48px 24px">' +
-      '<h1>دليفري المندوب</h1><p>أنت أوفلاين — البيانات بتتسجل على موبايلك وهتتزامن لما النت يرجع.</p>' +
+      '<title>مندوب — أوفلاين</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:48px 24px">' +
+      '<h1>مندوب</h1><p>أنت أوفلاين — البيانات بتتسجل على موبايلك وهتتزامن لما النت يرجع.</p>' +
       '<p><a href="./index.html">الصفحة الرئيسية</a></p></body></html>',
       { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
     );
