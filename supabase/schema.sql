@@ -68,11 +68,14 @@ create table if not exists users (
   phone text,
   vehicle_type text default 'motorcycle' check (vehicle_type in ('motorcycle', 'car')),
   active boolean not null default true,
+  code text,                             -- كود المندوب (اختياري — بيظهر جنب اسمه في التقرير)
   created_at timestamptz not null default now()
 );
 
 -- ترحيل لقاعدة قديمة (نفّذه مرة واحدة لو الجدول موجود أصلًا):
 -- السماح بدور 'admin' (أدمن مشارك) في قيد الـ role.
+-- + عمود code (كود المندوب) لو مش موجود.
+alter table users add column if not exists code text;
 do $$ begin
   alter table users drop constraint users_role_check;
 exception when undefined_object then null; end $$;

@@ -461,6 +461,42 @@ table.report tr.total td { font-weight: 900; font-size: 17px; background: #fff; 
 .update-banner[hidden] { display: none; }
 .update-banner .btn { min-height: 44px; margin: 0; }
 
+/* ---------- Install banner: تنزيل تطبيق ---------- */
+.install-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: #fff;
+  border: 2px solid var(--teal);
+  color: var(--navy-900);
+  font-size: 16px;
+  font-weight: bold;
+}
+.install-banner[hidden] { display: none; }
+.install-banner .btn { min-height: 44px; margin: 0; }
+.install-close {
+  background: none;
+  border: none;
+  font-size: 20px;
+  line-height: 1;
+  padding: 8px;
+  cursor: pointer;
+  color: var(--navy-900);
+}
+.install-steps {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 14px;
+  font-weight: normal;
+  color: var(--navy-900);
+}
+.install-steps[hidden] { display: none; }
+
 /* ---------- Rejection reasons: 5 big buttons + other ---------- */
 .reason-grid {
   display: grid;

@@ -217,13 +217,19 @@
   }
 
   /* ---------- قائمة انتظار المزامنة (outbox) ---------- */
-  function enqueueOutbox(table, record) {
-    var item = { id: uid(), table: table, record: record, created_at: new Date().toISOString() };
+  function enqueueOutbox(table, record, op) {
+    var item = { id: uid(), table: table, record: record, op: op || 'upsert', created_at: new Date().toISOString() };
     return dbPut('outbox', item).then(updateSyncBadge);
   }
   function saveRecord(store, record) {
     record.updated_at = new Date().toISOString();
     return dbPut(store, record).then(function (r) { enqueueOutbox(store, r); return r; });
+  }
+  // مسح سجل محلي + طابور أمر مسح للسحابة (عشان المسح يوصل Supabase
+  // وميرجعش السجل تاني — مفيش سحب من السحابة أصلًا، بس المسح
+  // بيتزامن زي أي تغيير تاني).
+  function deleteRecord(store, id) {
+    return dbDelete(store, id).then(function () { return enqueueOutbox(store, { id: id }, 'delete'); });
   }
 
   /* ---------- الجلسة والمستخدم الحالي ---------- */
@@ -553,6 +559,15 @@
   var lastReport2Html = '';
   var lastReport2Rows = [];
   var lastReport2Label = '';
+  var lastReport2Title = '';
+  // عنوان التقرير باسم المندوب + كوده لو متسجّل (جولة 7 — بند 57):
+  // "تقرير (إسلام)" أو "تقرير (إسلام — كود: E1)"
+  function courierTitle(u) {
+    if (!u) return 'تقرير';
+    var t = u.display_name || u.username || '';
+    if (u.code) t += ' — كود: ' + u.code;
+    return 'تقرير (' + t + ')';
+  }
   /* جدول التقرير المطبوع: رقم الشحنة | اسم العميل | رقم التليفون | المبلغ | الحالة (+ السبب) */
   function reportTableHtml(rows) {
     if (!rows.length) return '<p class="muted">مفيش شحنات في الفترة دي.</p>';
@@ -615,12 +630,13 @@
       });
       lastReport2Rows = tableRows;
       lastReport2Label = label;
+      lastReport2Title = courierTitle(currentUser);
       function nameList(arr) {
         if (!arr.length) return '—';
         var ns = names(arr);
         return esc(ns.slice(0, 100).join('، ')) + (ns.length > 100 ? '… (+' + (ns.length - 100) + ' تانيين)' : '');
       }
-      var html = '<div class="card"><h3>📊 تقرير — ' + esc(label) + '</h3>' +
+      var html = '<div class="card"><h3>📊 ' + esc(courierTitle(currentUser)) + ' — ' + esc(label) + '</h3>' +
         '<div class="stat-grid">' +
         '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة مستلمة</div></div>' +
         '<div class="stat"><div class="num">' + fmtInt(sum(list)) + '</div><div class="lbl">جنيه إجمالي المبالغ</div></div>' +
@@ -643,11 +659,11 @@
         '<div class="report-section"><h3>⏳ اللي لسه معلقين (' + pending.length + ')</h3><p>' + nameList(pending) + '</p></div>' +
         '<div class="report-section"><h3>👥 لكل مندوب</h3>' +
         (perCourier.map(function (r) {
-          return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + ' — استلم ' + r.received + ' • سلّم ' + r.delivered + ' (' + fmt(r.deliveredAmount) + ' جنيه) • اترفض ' + r.rejected + ' • مرتجع ' + r.returned + '</span><b>' + fmt(r.amount) + ' جنيه</b></div>';
+          return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + (r.user.code ? ' (كود: ' + esc(r.user.code) + ')' : '') + ' — استلم ' + r.received + ' • سلّم ' + r.delivered + ' (' + fmt(r.deliveredAmount) + ' جنيه) • اترفض ' + r.rejected + ' • مرتجع ' + r.returned + '</span><b>' + fmt(r.amount) + ' جنيه</b></div>';
         }).join('') || '<p class="muted">مفيش بيانات.</p>') + '</div></div>';
       out.innerHTML = html;
       lastReport2Html = html;
-      lastReport2Text = 'تقرير مندوب — ' + label + '\n' +
+      lastReport2Text = courierTitle(currentUser) + ' — ' + label + '\n' +
         'شحنة مستلمة: ' + list.length + ' بإجمالي ' + fmt(sum(list)) + ' جنيه\n' +
         'اتسلم: ' + delivered.length + ' (' + fmt(sum(delivered)) + ' جنيه) — ' + names(delivered).join('، ') + '\n' +
         'اترفض: ' + rejected.length + ' — ' + names(rejected).join('، ') + '\n' +
@@ -673,7 +689,7 @@
     lastReport2Rows.forEach(function (r) { total += r.amount; if (r.status.indexOf('تم التسليم') === 0) delAmt += r.amount; });
     var html = '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير مندوب</title>' +
       '<style>body{font-family:Tahoma,Arial,sans-serif;padding:24px;color:#111}h1{font-size:22px}h3{font-size:17px;margin:14px 0 4px}p{line-height:1.9;font-size:15px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border:1px solid #999;padding:6px 8px;text-align:right}th{background:#eee}.num{text-align:left;direction:ltr}.kv{display:flex;justify-content:space-between;border-bottom:1px dashed #999;padding:4px 0}</style></head><body>' +
-      '<h1>📊 تقرير مندوب — ' + esc(lastReport2Label) + '</h1>' +
+      '<h1>📊 ' + esc(lastReport2Title || 'تقرير مندوب') + ' — ' + esc(lastReport2Label) + '</h1>' +
       '<p>عدد الشحنات: ' + lastReport2Rows.length + ' • إجمالي المبالغ: ' + fmt(total) + ' جنيه • اللي اتسلم: ' + fmt(delAmt) + ' جنيه</p>' +
       '<table><thead><tr><th>رقم الشحنة</th><th>اسم العميل</th><th>رقم التليفون</th><th class="num">المبلغ</th><th>الحالة</th></tr></thead><tbody>' +
       lastReport2Rows.map(function (r) {
@@ -720,7 +736,7 @@
     ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, W, 10);
     ctx.fillStyle = '#111111'; ctx.direction = 'rtl';
     ctx.font = 'bold 40px Tahoma, Arial'; ctx.textAlign = 'right';
-    ctx.fillText('تقرير مندوب — ' + lastReport2Label, W - pad, 64);
+    ctx.fillText(fitText((lastReport2Title || 'تقرير مندوب') + ' — ' + lastReport2Label, W - 2 * pad), W - pad, 64);
     ctx.font = '26px Tahoma, Arial';
     ctx.fillText('عدد الشحنات: ' + rows.length + ' • إجمالي المبالغ: ' + fmt(total) + ' جنيه • اللي اتسلم: ' + fmt(delAmt) + ' جنيه', W - pad, 100);
     var hy = titleH;
@@ -1112,7 +1128,7 @@
   // الأعمدة المسموح مزامنتها لكل جدول في Supabase (مطابقة لـ supabase/schema.sql).
   // أي حقل محلي زيادة (مثل _route_order) مبيتبعتش عشان الـ upsert ميفشلش.
   var SYNC_COLUMNS = {
-    users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'active', 'created_at'],
+    users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'active', 'created_at', 'code'],
     parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'village', 'village_custom', 'lat', 'lng', 'parcel_value', 'cod_amount', 'total_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'received_date', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
     assignments: ['id', 'parcel_id', 'from_user_id', 'to_user_id', 'assigned_at'],
     events: ['id', 'parcel_id', 'user_id', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'cod_collected', 'note', 'photo_data', 'lat', 'lng', 'event_at', 'synced_at'],
@@ -1186,9 +1202,16 @@
             // الزيادة (مثل _route_order و updated_at) ملهاش أعمدة
             // في السحابة ولو اتبعتت الـ upsert هيفشل.
             var rec = sanitizeForSync(item.table, item.record);
-            if (!rec) return done; // سجل محلي بس — متزامنش
+            if (!rec && item.op !== 'delete') return done; // سجل محلي بس — متزامنش
             var supaTable = supaTableName(item.table);
-            return supabaseClient.from(supaTable).upsert(rec).then(function (res) {
+            var p;
+            if (item.op === 'delete') {
+              // أمر مسح: امسح الصف من السحابة بالـ id
+              p = supabaseClient.from(supaTable).delete().eq('id', item.record.id);
+            } else {
+              p = supabaseClient.from(supaTable).upsert(rec);
+            }
+            return p.then(function (res) {
               if (!res.error) return dbDelete('outbox', item.id).then(function () { return done + 1; });
               return done;
             }).catch(function () { return done; });
@@ -1257,18 +1280,55 @@
     navigator.serviceWorker.addEventListener('controllerchange', function () { window.location.reload(); });
   }
 
-  /* ---------- تثبيت PWA + Service Worker ---------- */
+  /* ---------- تثبيت PWA: بانر "تنزيل تطبيق" فوق (جولة 7 — بند 58) ----------
+     أي حد يفتح اللينك يشوف البانر فوق: لو المتصفح بيدعم التثبيت
+     (beforeinstallprompt) الدوسة بتفتح نافذة التثبيت على طول؛ لو لأ
+     (مثلًا سفاري آيفون) الدوسة بتورّي خطوات يدوية قصيرة. البانر
+     مبيظهرش خالص لو التطبيق متثبّت أصلًا، ولو اتقفل بـ ✕ مبيظهرش
+     تاني على نفس الموبايل. */
   var deferredPrompt = null;
+  var INSTALL_DISMISS_KEY = 'mandoub_install_dismissed';
+  function isAppInstalled() {
+    try {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+    } catch (e) {}
+    if (window.navigator && window.navigator.standalone) return true;
+    return false;
+  }
+  function showInstallBanner() {
+    if (isAppInstalled()) return;
+    try { if (localStorage.getItem(INSTALL_DISMISS_KEY) === '1') return; } catch (e) {}
+    var b = $('#install-banner'); if (b) b.hidden = false;
+  }
+  function hideInstallBanner(dismissed) {
+    var b = $('#install-banner'); if (b) b.hidden = true;
+    if (dismissed) { try { localStorage.setItem(INSTALL_DISMISS_KEY, '1'); } catch (e) {} }
+  }
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault(); deferredPrompt = e;
     var b = $('#install-btn'); if (b) b.hidden = false;
+    showInstallBanner();
   });
+  window.addEventListener('appinstalled', function () { deferredPrompt = null; hideInstallBanner(true); });
   document.addEventListener('click', function (e) {
     if (e.target && e.target.id === 'install-btn' && deferredPrompt) {
       deferredPrompt.prompt();
-      deferredPrompt.userChoice.then(function () { deferredPrompt = null; $('#install-btn').hidden = true; });
+      deferredPrompt.userChoice.then(function () { deferredPrompt = null; $('#install-btn').hidden = true; hideInstallBanner(true); });
     }
+    if (e.target && e.target.id === 'install-banner-btn') {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(function (choice) { deferredPrompt = null; if (choice && choice.outcome === 'accepted') hideInstallBanner(true); });
+      } else {
+        // مفيش نافذة تثبيت (سفاري آيفون مثلًا) — ورّي الخطوات اليدوية
+        var steps = $('#install-manual-steps'); if (steps) steps.hidden = !steps.hidden;
+      }
+    }
+    if (e.target && e.target.id === 'install-banner-close') hideInstallBanner(true);
   });
+  // لو حدث التثبيت مجاش (سفاري مثلًا): ورّي البانر بعد ثانية ونص
+  // من الفتح — عشان أي حد يفتح اللينك يشوف "تنزيل تطبيق" فوق.
+  setTimeout(function () { if (!deferredPrompt) showInstallBanner(); }, 1500);
   // (تسجيل الـ Service Worker وفحص التحديثات فوق في بلوك المزامنة)
 
   /* ============================================================
@@ -1380,6 +1440,8 @@
         password_hash: h, role: data.role || 'courier', parent_id: data.parent_id || null,
         phone: data.phone || '', vehicle_type: (data.vehicle === null ? null : (data.vehicle || 'motorcycle')),
         active: (data.active === undefined ? true : !!data.active),
+        code: (data.code ? String(data.code).trim().slice(0, 10) : ''),
+        is_demo: !!data.is_demo,
         created_at: new Date().toISOString()
       };
       return saveRecord('users', rec).then(function () { return rec; });
@@ -1440,6 +1502,170 @@
           : (list.length ? '<p class="note ok">✅ كل شحنات اليوم ده مخلصة.</p>' : '<p class="muted">مفيش شحنات في التاريخ ده.</p>'));
       updateReminderBell();
       getReminderOn().then(function (on) { var t = $('#reminder-toggle-btn'); if (t) t.textContent = on ? '🔔 التنبيه شغال — دوس عشان توقفه' : '🔔 فكّرني آخر اليوم'; });
+    });
+    // زرار البيانات الوهمية (جولة 7 — بند 60): للأدمن الرئيسي بس
+    var dc = $('#demo-card'); if (dc) dc.hidden = !isMainAdmin(currentUser);
+  }
+
+  /* ---------- بيانات وهمية (جولة 7 — بند 60) ----------
+     زرار في الرئيسية للأدمن الرئيسي بس: يملا 20 شحنة وهمية لمندوبين
+     تجريبيين (عمر/محمد التجريبيين — يوزرات مختلفة عن أي عمر/محمد
+     حقيقي) عشان التقارير يبقى فيها أرقام. بيشتغل جنب الشغل الحقيقي
+     من غير ما يمسح حاجة. كل سجل وهمي عليه is_demo: true عشان زرار
+     "امسح الوهمي بس" يعرف يمسحه (بند 59). */
+  var DEMO_AWB_RE = /^AWB10[01][0-9]$/; // AWB1000–AWB1019 (بصمة التجريبي القديم)
+  function seedDemoData() {
+    if (!isMainAdmin(currentUser)) { alert('البيانات الوهمية للأدمن الرئيسي بس.'); return Promise.resolve(false); }
+    return dbGetAll('parcels').then(function (parcels) {
+      if (parcels.some(function (p) { return p.is_demo; })) {
+        alert('فيه بيانات وهمية أصلًا — امسحها الأول من الإعدادات (امسح البيانات الوهمية بس) لو عايز تبدأ من جديد.');
+        return false;
+      }
+      if (!confirm('هيضيف 20 شحنة وهمية لمندوبين تجريبيين جنب شغلك الحقيقي — عشان تشوف التقارير بالأرقام. موافق؟')) return false;
+      var islam = currentUser, omar, mohamed;
+      return dbGetAll('users').then(function (users) {
+        var chain = Promise.resolve();
+        users.forEach(function (u) { if (u.username === 'omar_demo') omar = u; if (u.username === 'mohamed_demo') mohamed = u; });
+        if (!omar) chain = chain.then(function () { return createUserRecord({ name: 'عمر (تجريبي)', username: 'omar_demo', password: 'demo123', role: 'courier', parent_id: islam.id, vehicle: 'motorcycle', is_demo: true }); }).then(function (u) { omar = u; });
+        if (!mohamed) chain = chain.then(function () { return createUserRecord({ name: 'محمد (تجريبي)', username: 'mohamed_demo', password: 'demo123', role: 'courier', parent_id: islam.id, vehicle: 'car', is_demo: true }); }).then(function (u) { mohamed = u; });
+        return chain.then(function () {
+          var districts = ['شبين الكوم', 'تلا', 'منوف', 'أشمون', 'قويسنا'];
+          var villages = { 'شبين الكوم': 'مليج', 'تلا': 'كفر ربيع', 'منوف': 'منشأة سلطان', 'أشمون': 'شما', 'قويسنا': 'إبنهس' };
+          var names = ['أحمد علي', 'سارة حسن', 'محمود إبراهيم', 'منى عبد الله', 'كريم سعيد', 'هند محمد', 'يوسف أحمد', 'نورا خالد', 'عمر فاروق', 'ليلى سمير',
+            'طارق حسن', 'أمينة علي', 'حسن مصطفى', 'رنا أحمد', 'إبراهيم سيد', 'فاطمة علي', 'مصطفى كمال', 'دنيا محمد', 'شريف عادل', 'آية حسن'];
+          var chain2 = Promise.resolve();
+          names.forEach(function (nm, i) {
+            chain2 = chain2.then(function () {
+              var to = i < 10 ? omar : mohamed;
+              var cod = 200 + (i * 37) % 800;
+              var parcel = {
+                id: uid(), awb: 'AWB' + (2000 + i), recipient_name: nm,
+                recipient_phone: '010' + String(10000000 + i * 12345).slice(0, 8),
+                address: 'شارع ' + (i + 1) + '، عمارة ' + (i + 2) + '، الدور ' + ((i % 5) + 1) + '، شقة ' + ((i % 10) + 1),
+                landmark: i % 2 ? 'جنب الجامع' : 'قدام الصيدلية',
+                district: districts[i % districts.length], governorate: 'المنوفية',
+                village: villages[districts[i % districts.length]], village_custom: '',
+                lat: null, lng: null,
+                parcel_value: cod + 100, cod_amount: cod, total_amount: cod, fee: 0,
+                status: 'assigned', failure_reason: '', rejection_reason: '', rejection_custom: '',
+                delivery_date: todayISO(), received_date: todayISO(),
+                assigned_to: to.id, handed_to: to.id,
+                created_by: islam.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+                is_demo: true
+              };
+              return saveRecord('parcels', parcel).then(function () {
+                return saveRecord('assignments', { id: uid(), parcel_id: parcel.id, from_user_id: islam.id, to_user_id: to.id, assigned_at: new Date().toISOString(), is_demo: true });
+              });
+            });
+          });
+          return chain2.then(function () { return dbGetAll('parcels'); }).then(function (allParcels) {
+            // 3 طرود متسلمة لعمر وطرد مرفوض — عشان التقرير يبقى فيه أرقام
+            var demoParcels = allParcels.filter(function (p) { return p.is_demo && p.assigned_to === omar.id; });
+            var chain3 = Promise.resolve();
+            demoParcels.slice(0, 3).forEach(function (p) {
+              chain3 = chain3.then(function () {
+                p.status = 'delivered'; p.updated_at = new Date().toISOString();
+                return saveRecord('parcels', p).then(function () {
+                  return saveRecord('events', { id: uid(), parcel_id: p.id, user_id: omar.id, status: 'delivered', failure_reason: '', rejection_reason: '', rejection_custom: '', cod_collected: p.cod_amount, note: 'تجريبي', photo_data: '', lat: null, lng: null, event_at: new Date().toISOString(), synced_at: null, is_demo: true });
+                });
+              });
+            });
+            var rejectedOne = demoParcels[3];
+            if (rejectedOne) {
+              chain3 = chain3.then(function () {
+                rejectedOne.status = 'rejected';
+                rejectedOne.failure_reason = 'refused_customer';
+                rejectedOne.rejection_reason = 'refused_customer';
+                rejectedOne.rejection_custom = '';
+                rejectedOne.updated_at = new Date().toISOString();
+                return saveRecord('parcels', rejectedOne).then(function () {
+                  return saveRecord('events', { id: uid(), parcel_id: rejectedOne.id, user_id: omar.id, status: 'rejected', failure_reason: 'refused_customer', rejection_reason: 'refused_customer', rejection_custom: '', cod_collected: 0, note: 'تجريبي', photo_data: '', lat: null, lng: null, event_at: new Date().toISOString(), synced_at: null, is_demo: true });
+                });
+              });
+            }
+            return chain3;
+          });
+        });
+      }).then(function () {
+        alert('✅ اتضافت 20 شحنة وهمية — افتح «تقرير» وهتلاقي الأرقام. وتمسحهم أي وقت من الإعدادات (امسح البيانات الوهمية بس).');
+        renderDashboard();
+        return true;
+      });
+    });
+  }
+
+  /* ---------- مسح البيانات الوهمية بس (جولة 7 — بند 59) ----------
+     بيمسح الوهمي بس — الشغل اللي اتسجّل بالإيد مبيتمسش أبدًا.
+     الوهمي بيتعرف بطريقتين: (أ) is_demo: true (الجديد)، (ب) بصمة
+     التجريبي القديم: شحنات AWB1000–AWB1019 وأحداث مكتوب عليها
+     "تجريبي". مندوب اسمه عمر/محمد بيتمسح بس لو كل شحناته وهمية
+     ولو ليه شحنة واحدة حقيقية مبيتمسش. قبل المسح بيطلع تأكيد فيه
+     العدد بالظبط: كام وهمي هيتمسح وكام حقيقي هيفضل. */
+  function findDemoData() {
+    return Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('assignments'), dbGetAll('customers')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2], assignments = all[3], customers = all[4];
+      var demoParcels = parcels.filter(function (p) { return p.is_demo === true || DEMO_AWB_RE.test(p.awb || ''); });
+      var demoParcelIds = {};
+      demoParcels.forEach(function (p) { demoParcelIds[p.id] = true; });
+      var demoEvents = events.filter(function (e) { return e.is_demo === true || e.note === 'تجريبي' || !!demoParcelIds[e.parcel_id]; });
+      var demoAssignments = assignments.filter(function (a) { return a.is_demo === true || !!demoParcelIds[a.parcel_id]; });
+      var demoUsers = users.filter(function (u) {
+        if (currentUser && u.id === currentUser.id) return false;
+        if (u.role === 'main_admin' || u.role === 'admin') return false;
+        // مندوب وهمي مينفعش يكون فوقه حد حقيقي
+        if (users.some(function (x) { return x.parent_id === u.id; })) return false;
+        if (u.is_demo === true) return true;
+        if (u.username === 'omar_demo' || u.username === 'mohamed_demo') return true;
+        if (u.username === 'omar' || u.username === 'mohamed') {
+          // التجريبي القديم بس: لازم يكون ليه شحنات، وكلها وهمية
+          var assigned = parcels.filter(function (p) { return p.assigned_to === u.id; });
+          if (!assigned.length) return false;
+          return assigned.every(function (p) { return !!demoParcelIds[p.id]; });
+        }
+        return false;
+      });
+      // عملاء وهميين: تليفونهم مبيظهرش غير في شحنات وهمية
+      var demoPhones = {};
+      demoParcels.forEach(function (p) { var ph = normalizePhone(p.recipient_phone || ''); if (ph) demoPhones[ph] = true; });
+      var demoCustomers = customers.filter(function (c) {
+        var ph = normalizePhone(c.phone || '');
+        if (!ph || !demoPhones[ph]) return false;
+        return !parcels.some(function (p) { return !demoParcelIds[p.id] && normalizePhone(p.recipient_phone || '') === ph; });
+      });
+      return {
+        parcels: demoParcels, events: demoEvents, assignments: demoAssignments,
+        users: demoUsers, customers: demoCustomers,
+        realParcels: parcels.length - demoParcels.length
+      };
+    });
+  }
+  function deleteDemoData() {
+    return findDemoData().then(function (d) {
+      var msg = $('#delete-demo-msg');
+      var total = d.parcels.length + d.events.length + d.assignments.length + d.users.length + d.customers.length;
+      if (!total) {
+        if (msg) { msg.textContent = 'مفيش بيانات وهمية أصلًا — شغلك كله حقيقي.'; msg.className = 'form-msg ok'; }
+        return false;
+      }
+      var lines = 'هتمسح البيانات الوهمية بس:\n' +
+        '• شحنات وهمية: ' + d.parcels.length + '\n' +
+        '• أحداث وهمية: ' + d.events.length + '\n' +
+        '• تعيينات وهمية: ' + d.assignments.length + '\n' +
+        '• مناديب وهميين: ' + d.users.length + (d.users.length ? ' (' + d.users.map(function (u) { return u.display_name; }).join('، ') + ')' : '') + '\n' +
+        '• عملاء وهميين: ' + d.customers.length + '\n' +
+        'وهيفضل شغلك الحقيقي زي ما هو: ' + d.realParcels + ' شحنة — متأكد؟';
+      if (!confirm(lines)) return false;
+      var chain = Promise.resolve();
+      [['parcels', d.parcels], ['events', d.events], ['assignments', d.assignments], ['users', d.users], ['customers', d.customers]].forEach(function (pair) {
+        pair[1].forEach(function (rec) {
+          chain = chain.then(function () { return deleteRecord(pair[0], rec.id); });
+        });
+      });
+      return chain.then(function () {
+        if (msg) { msg.textContent = '✅ اتمسحت البيانات الوهمية — شغلك الحقيقي زي ما هو (' + d.realParcels + ' شحنة).'; msg.className = 'form-msg ok'; }
+        renderSettings();
+        return true;
+      });
     });
   }
 
@@ -2348,6 +2574,32 @@
     $$('#my-parcels-filter .chip').forEach(function (c) { c.setAttribute('aria-pressed', String(c.dataset.filter === f)); });
     renderMyParcels();
   }
+  /* ---------- مسح شحنة واحدة يدويًا من "شحناتي" (جولة 7 — بند 61) ----------
+     شغله اللي دخّله بإيده بيمسحه هو بنفسه بس، واحدة واحدة: تأكيد
+     باسم الشحنة، والمسح يشيل الشحنة دي بس + أحداثها وتعييناتها
+     (وبيتزامن المسح للسحابة بأمر delete) — وميمسش أي شحنة تانية.
+     العميل نفسه مبيتمسحش (ممكن يكون ليه شحنات تانية). */
+  function deleteOneParcel(parcelId) {
+    return dbGet('parcels', parcelId).then(function (p) {
+      if (!p) return false;
+      if (!confirm('هتمسح الشحنة دي نهائيًا؟\n' + (p.recipient_name || '') + (p.awb ? ' — #' + p.awb : '') + ' — ' + fmtInt(totalOf(p)) + ' جنيه\n(هيتمسح معاها أحداثها وتعييناتها، وبس — باقي الشحنات زي ما هي.)')) return false;
+      return Promise.all([dbGetAll('events'), dbGetAll('assignments')]).then(function (all) {
+        var chain = Promise.resolve();
+        all[0].filter(function (e) { return e.parcel_id === parcelId; }).forEach(function (e) {
+          chain = chain.then(function () { return deleteRecord('events', e.id); });
+        });
+        all[1].filter(function (a) { return a.parcel_id === parcelId; }).forEach(function (a) {
+          chain = chain.then(function () { return deleteRecord('assignments', a.id); });
+        });
+        return chain.then(function () { return deleteRecord('parcels', parcelId); });
+      }).then(function () {
+        if (myParcelsAction[parcelId]) delete myParcelsAction[parcelId];
+        renderMyParcels();
+        return true;
+      });
+    });
+  }
+
   function renderMyParcels() {
     if (!currentUser) return;
     Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
@@ -2402,6 +2654,7 @@
           '<div class="my-row-actions">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-revert="' + p.id + '">↩️ تراجع</button>' +
+          '<button type="button" class="btn btn-danger btn-sm" data-my-delete="' + p.id + '">🗑️ مسح</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-open="' + p.id + '">فتح الشحنة</button>' +
           '</div></li>';
         var box = '';
@@ -2446,11 +2699,13 @@
           '<button type="button" class="btn btn-orange btn-sm" data-my-postpone="' + p.id + '">🕐 تأجيل</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-hold="' + p.id + '">⏳ تعليق</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button>' +
+          '<button type="button" class="btn btn-danger btn-sm" data-my-delete="' + p.id + '">🗑️ مسح</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-open="' + p.id + '">فتح الشحنة</button>' +
           '</div>' + box + '</li>';
       }).join('');
       $('#my-parcels-empty').style.display = list.length ? 'none' : '';
       $$('#my-parcels-list [data-my-edit]').forEach(function (b) { b.addEventListener('click', function () { openParcelEdit(b.dataset.myEdit); }); });
+      $$('#my-parcels-list [data-my-delete]').forEach(function (b) { b.addEventListener('click', function () { deleteOneParcel(b.dataset.myDelete); }); });
       $$('#my-parcels-list [data-my-revert]').forEach(function (b) { b.addEventListener('click', function () { revertParcelStatus(b.dataset.myRevert); }); });
       $$('#my-parcels-list [data-my-delivered]').forEach(function (b) { b.addEventListener('click', function () { quickMark(b.dataset.myDelivered, 'delivered'); }); });
       $$('#my-parcels-list [data-my-open]').forEach(function (b) { b.addEventListener('click', function () { currentParcelId = b.dataset.myOpen; showScreen('parcel-detail'); }); });
@@ -2551,8 +2806,18 @@
           if (u.role === 'courier') adminBtns = ' <button type="button" class="btn btn-secondary" data-promote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⭐ خليه أدمن</button>';
           else if (u.role === 'admin') adminBtns = ' <button type="button" class="btn btn-secondary" data-demote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⬇️ شيل الأدمن</button>';
         }
+        // كود المندوب (جولة 7 — بند 57): للأدمن الرئيسي بس — بيظهر
+        // جنب اسمه في التقرير. اختياري، وحقل فاضي يعني مفيش كود.
+        var codeRow = '';
+        if (isMainAdmin(currentUser)) {
+          codeRow = '<div style="margin:4px 0 8px"><label style="font-size:14px">الكود: </label>' +
+            '<input type="text" data-user-code="' + u.id + '" value="' + esc(u.code || '') + '" maxlength="10" style="width:100px;display:inline-block;padding:6px">' +
+            ' <button type="button" class="btn btn-secondary" data-save-code="' + u.id + '" style="min-height:40px;padding:4px 10px">💾 حفظ الكود</button>' +
+            (u.code ? ' <small>(الكود الحالي: ' + esc(u.code) + ')</small>' : '') + '</div>';
+        }
         return '<li><div class="title">' + esc(u.display_name) + me + badge + '</div>' +
           (adminBtns ? '<div style="margin:4px 0 8px">' + adminBtns + '</div>' : '') +
+          codeRow +
           treeHtml(u.id, depth + 1) + '</li>';
       }).join('') + '</ul>';
     }
@@ -2564,8 +2829,26 @@
     container.addEventListener('click', function (e) {
       var pr = e.target.closest('[data-promote-user]');
       var dm = e.target.closest('[data-demote-user]');
+      var sc = e.target.closest('[data-save-code]');
       if (pr) promoteToAdmin(pr.dataset.promoteUser);
       else if (dm) demoteAdmin(dm.dataset.demoteUser);
+      else if (sc) {
+        // حفظ كود المندوب — للأدمن الرئيسي بس (الزرار مش ظاهر لغيره أصلًا)
+        if (!isMainAdmin(currentUser)) { alert('الكود للأدمن الرئيسي بس.'); return; }
+        var inp = container.querySelector('[data-user-code="' + sc.dataset.saveCode + '"]');
+        var val = inp ? inp.value.trim().slice(0, 10) : '';
+        dbGet('users', sc.dataset.saveCode).then(function (u) {
+          if (!u) return;
+          u.code = val; u.updated_at = new Date().toISOString();
+          // لو الكود بتاعه هو نفسه، حدّث النسخة اللي في الذاكرة عشان
+          // التقرير يطلع بالكود الجديد من غير ما يعيد الدخول
+          if (currentUser && currentUser.id === u.id) currentUser.code = val;
+          return saveRecord('users', u);
+        }).then(function () {
+          alert(val ? '✅ الكود اتحفظ: ' + val + ' — هيظهر جنب اسمه في التقرير.' : '✅ الكود اتشال — التقرير هيطلع بالاسم بس.');
+          renderUsers();
+        });
+      }
     });
   }
 
@@ -3956,6 +4239,8 @@
     });
     var bk = $('#backup-btn');
     if (bk) bk.addEventListener('click', function () { downloadBackup(); });
+    var sd = $('#seed-demo-btn');
+    if (sd) sd.addEventListener('click', function () { seedDemoData(); });
     // تقرير (تاب جديد): يوم / فترة + تنزيل
     $$('#report2-mode .chip').forEach(function (chip) {
       chip.addEventListener('click', function () {
@@ -4021,6 +4306,7 @@
       showScreen('landing');
     });
     $('#export-csv-btn').addEventListener('click', exportCSV);
+    $('#delete-demo-btn').addEventListener('click', function () { deleteDemoData(); });
     $('#reset-demo-btn').addEventListener('click', function () {
       if (!confirm('هتمسح كل البيانات من الموبايل ده نهائيًا (مستخدمين وطرود ومصاريف) — متأكد؟')) return;
       dbClearAll().then(function () {
