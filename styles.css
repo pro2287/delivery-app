@@ -419,10 +419,11 @@ table.report tr.total td { font-weight: 900; font-size: 17px; background: #fff; 
   background: #fff;
   border-top: 2px solid var(--border);
   box-shadow: 0 -2px 8px rgba(0, 0, 0, .08);
+  overflow-x: auto; /* 9 تابات — لو الشاشة ضيقة، التبات تتمرّر بدل ما تتضغط */
 }
 .bottom-nav button {
-  flex: 1;
-  min-height: 56px;
+  flex: 1 0 auto;
+  min-width: 52px;
   border: none;
   background: none;
   font-size: 12px;

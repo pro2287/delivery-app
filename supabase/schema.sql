@@ -68,6 +68,7 @@ create table if not exists users (
   phone text,
   vehicle_type text default 'motorcycle' check (vehicle_type in ('motorcycle', 'car')),
   active boolean not null default true,
+  suspended boolean not null default false, -- موقوف مؤقتًا من الأدمن الرئيسي (جولة 13 — بند 69)
   code text,                             -- كود المندوب (اختياري — بيظهر جنب اسمه في التقرير)
   created_at timestamptz not null default now()
 );
@@ -76,6 +77,7 @@ create table if not exists users (
 -- السماح بدور 'admin' (أدمن مشارك) في قيد الـ role.
 -- + عمود code (كود المندوب) لو مش موجود.
 alter table users add column if not exists code text;
+alter table users add column if not exists suspended boolean not null default false;
 do $$ begin
   alter table users drop constraint users_role_check;
 exception when undefined_object then null; end $$;
@@ -122,6 +124,8 @@ create table if not exists parcels (
   failure_reason text,
   rejection_reason text,               -- مفتاح سبب الرفض (من الخمسة أو 'other')
   rejection_custom text,                -- السبب اليدوي مع "غير ذلك"
+  rejection_outcome text,               -- قفل قضية المرفوضة: 'returned' (مرتجع للشركة) أو 'other' (غير ذلك) أو null (مفتوحة) — جولة 13
+  rejection_outcome_note text,          -- النص الحر مع "غير ذلك" (مثلاً: إعدام) — جولة 13
   delivery_date date,                   -- تاريخ التسليم للعميل
   rescheduled_from date,                -- يوم التأجيل الأصلي (لو اتأجلت) — جولة 8
   received_date date,                   -- تاريخ الاستلام من الشركة
@@ -302,6 +306,8 @@ create policy "dev: allow all on customers" on customers for all using (true) wi
 -- alter table parcels add column if not exists rejection_reason text;
 -- alter table parcels add column if not exists rejection_custom text;
 -- alter table parcels add column if not exists delivery_date date;
+-- alter table parcels add column if not exists rejection_outcome text;
+-- alter table parcels add column if not exists rejection_outcome_note text;
 -- alter table delivery_events add column if not exists rejection_reason text;
 -- alter table delivery_events add column if not exists rejection_custom text;
 -- alter table users add column if not exists active boolean not null default true;

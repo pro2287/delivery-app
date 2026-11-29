@@ -326,7 +326,8 @@
     if (found) return found.label;
     return FAILURE_LABEL[key] || key; // توافق مع أحداث قديمة
   }
-  /* أسباب المرتجع — نفس نمط أسباب الرفض + "العميل ما ردّش" */
+  /* أسباب المرتجع القديمة — لسه مستخدمة بس لاشتقاق ملاحظة
+     شحنة 'returned' قديمة عند تطبيعها (جولة 13 — بند 76) */
   var RETURN_REASONS = [
     { key: 'no_answer', label: 'العميل ما ردّش' },
     { key: 'refused_customer', label: 'العميل رفض الاستلام' },
@@ -360,18 +361,71 @@
      تتعامل كمعلقة عادية (في العدادات والفلترة والشارات)؛ واللي
      تاريخها لسه مجاش وتاريخ تأجيلها = اليوم المعروض تفضل مؤجلة. */
   /* ---------- رقم النسخة المعروض (بند 72) ----------
-     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.20.
+     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.21.
      - الـ MINOR بيزيد واحد مع كل جولة تعديلات (1.20، 1.21...).
      - بعد تعديلين-تلاتة، لما التطبيق يستقر، الـ MAJOR بيبقى 2
        والـ MINOR بيتصفّر (2.0)، وبعدها 2.1 و2.2 و2.3 وهكذا.
      - ده رقم عرض بس، ومفصول عن اسم الكاش الداخلي في sw.js
-       (delivery-courier-v21) — مفيش قاعدة إنه يطابق الكاش. */
+       (delivery-courier-v22) — مفيش قاعدة إنه يطابق الكاش. */
   var APP_MAJOR = 1;
-  var APP_MINOR = 20;
-  var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.20
+  var APP_MINOR = 21;
+  var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.21
   function parcelDisplayStatus(p, viewedDate) {
+    // جولة 13 — بند 76: "مرتجع" مبقتش حالة — شحنة قديمة حالتها
+    // 'returned' بتتعرض كمرفوضة (قضيتها مقفولة مرتجع للشركة).
+    if (p.status === 'returned') return 'rejected';
     if (p.status === 'rescheduled' && viewedDate && parcelDay(p) && parcelDay(p) <= viewedDate) return 'pending';
     return p.status;
+  }
+  /* ---------- جولة 13 — بند 76/77: قفل قضية المرفوضة ----------
+     "مرتجع" مبقتش حالة مستقلة للشحنة — المرفوضة بس هي اللي ليها
+     حالة، وقفل قضيتها حقل تابع ليها:
+       rejection_outcome: null (مفتوحة) | 'returned' (مرتجع للشركة)
+                          | 'other' (غير ذلك — مع نص في rejection_outcome_note)
+     شحنة قديمة حالتها 'returned' بتتفسّر كمرفوضة مقفولة "مرتجع
+     للشركة" (من غير ما تتمسح ومن غير ما تتغير بياناتها بصمت). */
+  function isRejectedParcel(p) { return !!p && (p.status === 'rejected' || p.status === 'returned'); }
+  function rejectionOutcomeOf(p) {
+    if (!p) return null;
+    if (p.rejection_outcome) return p.rejection_outcome;
+    if (p.status === 'returned') return 'returned';
+    return null;
+  }
+  function isRejectionClosed(p) { return !!rejectionOutcomeOf(p); }
+  function rejectionOutcomeLabel(p) {
+    var o = rejectionOutcomeOf(p);
+    if (o === 'returned') return 'مرتجع للشركة';
+    if (o === 'other') return 'غير ذلك' + (p.rejection_outcome_note ? ': ' + p.rejection_outcome_note : '');
+    return 'مفتوحة';
+  }
+  /* تطبيع سجل شحنة قديم جاي من السحابة (أو من نسخة قديمة):
+     'returned' → 'rejected' + outcome 'returned' — بيرجّع نسخة
+     جديدة من غير ما يغيّر الأصل. */
+  function normalizeParcelRecord(p) {
+    if (!p || p.status !== 'returned') return p;
+    var q = Object.assign({}, p);
+    q.status = 'rejected';
+    q.rejection_outcome = q.rejection_outcome || 'returned';
+    if (!q.rejection_outcome_note && q.return_reason) q.rejection_outcome_note = returnLabel(q.return_reason, q.return_custom);
+    return q;
+  }
+  /* ترحيل لمرة واحدة عند الفتح: أي شحنة محلية قديمة حالتها
+     'returned' بتتحوّل لـ 'rejected' مقفولة مرتجع للشركة — وبتتزامن
+     للسحابة عادي (saveRecord بيحطها في الـ outbox). */
+  function migrateLegacyReturned() {
+    return dbGetAll('parcels').then(function (parcels) {
+      var legacy = parcels.filter(function (p) { return p.status === 'returned'; });
+      if (!legacy.length) return 0;
+      var chain = Promise.resolve();
+      legacy.forEach(function (p) {
+        chain = chain.then(function () {
+          var q = normalizeParcelRecord(p);
+          q.updated_at = new Date().toISOString();
+          return saveRecord('parcels', q);
+        });
+      });
+      return chain.then(function () { return legacy.length; });
+    }).catch(function () { return 0; });
   }
   /* ---------- جولة 12 — بند 74: يوم التأجيل الأصلي ----------
      المؤجلة القديمة (من قبل ما يتسجّل rescheduled_from) ملهاش
@@ -777,10 +831,10 @@
       list.sort(function (a, b) { return String(parcelDay(a)).localeCompare(parcelDay(b)); });
       function sum(arr) { var t2 = 0; arr.forEach(function (p) { t2 += totalOf(p); }); return t2; }
       var delivered = list.filter(function (p) { return p.status === 'delivered'; });
-      var rejected = list.filter(function (p) { return p.status === 'rejected'; });
+      var rejected = list.filter(function (p) { return isRejectedParcel(p); });
       var rescheduled = list.filter(function (p) { return parcelDisplayStatus(p, toISO) === 'rescheduled'; });
       var pending = list.filter(function (p) { return parcelDisplayStatus(p, toISO) === 'pending' || p.status === 'assigned'; });
-      var returned = list.filter(function (p) { return p.status === 'returned'; });
+      var returnedBack = list.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
       var label = 'من ' + fmtDateDMY(fromISO) + ' إلى ' + fmtDateDMY(toISO);
       var firstDay = list.length ? fmtDateDMY(parcelDay(list[0])) : '—';
       var lastDay = list.length ? fmtDateDMY(parcelDay(list[list.length - 1])) : '—';
@@ -795,8 +849,8 @@
         '<div class="stat amber"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></div>' +
         '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">اترفضت ✗</div></div>' +
         '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجلت</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(returned.length) + '</div><div class="lbl">مرتجع</div></div>' +
         '</div>' +
+        '<div class="kv"><span>مرتجع للشركة (من المرفوضات)</span><b>' + fmtInt(returnedBack.length) + ' شحنة</b></div>' +
         '<div class="kv"><span>أول شحنة في الفترة</span><b>' + esc(firstDay) + '</b></div>' +
         '<div class="kv"><span>آخر شحنة في الفترة</span><b>' + esc(lastDay) + '</b></div>' +
         '<div class="kv"><span>متوسط مبلغ الشحنة</span><b>' + fmt(list.length ? Math.round(sum(list) / list.length) : 0) + ' جنيه</b></div>' +
@@ -860,21 +914,62 @@
       }
       return 'تم التسليم';
     }
-    if (p.status === 'rejected') {
+    if (isRejectedParcel(p)) {
+      var rejBase;
       if (reschedFrom) {
         var rDate = parcelDay(p);
         if (events) { events.forEach(function (e) { if (e.parcel_id === p.id && (e.status === 'rejected' || e.status === 'failed')) rDate = (e.event_at || '').slice(0, 10); }); }
-        return 'اتأجلت ' + fmtDateDMY(reschedFrom) + ' واترفضت ' + fmtDateDMY(rDate) + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
+        rejBase = 'اتأجلت ' + fmtDateDMY(reschedFrom) + ' واترفضت ' + fmtDateDMY(rDate) + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
+      } else {
+        rejBase = 'تم الرفض — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
       }
-      return 'تم الرفض — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
+      // جولة 13: حالة القضية بتتكتب جنب الرفض (مقفولة مرتجع للشركة / غير ذلك).
+      var oc = rejectionOutcomeOf(p);
+      if (oc === 'returned') rejBase += ' — مرتجع للشركة';
+      else if (oc === 'other') rejBase += ' — غير ذلك' + (p.rejection_outcome_note ? ': ' + p.rejection_outcome_note : '');
+      return rejBase;
     }
     if (p.status === 'rescheduled') return 'مؤجلة لـ ' + fmtDateDMY(parcelDay(p)) + (reschedFrom ? ' (اتأجلت من ' + fmtDateDMY(reschedFrom) + ')' : '');
-    if (p.status === 'returned') {
-      if (reschedFrom) return 'اتأجلت ' + fmtDateDMY(reschedFrom) + ' ومرتجع — ' + returnLabel(p.return_reason, p.return_custom);
-      return 'مرتجع — ' + returnLabel(p.return_reason, p.return_custom);
-    }
     if (reschedFrom) return 'اتأجلت ' + fmtDateDMY(reschedFrom) + ' — لسه معلقة';
     return 'لسه معلقة';
+  }
+  /* ---------- جولة 13 — بند 78: تقرير المرفوضات مجمّع لكل عميل ----------
+     التجميع بالتليفون المطبّع (ولو مفيش تليفون، بالاسم المطبّع) —
+     كل عميل بيظهر مرة واحدة بعدد شحناته المرفوضة، وتحته صف لكل
+     شحنة: رقمها + السبب + التاريخ + حالة القضية + المبلغ. */
+  function groupRejectedByClient(rejected) {
+    var groups = {};
+    (rejected || []).forEach(function (p) {
+      var ph = normalizePhone(p.recipient_phone || '');
+      var key = ph || ('name:' + normalizeUsername(p.recipient_name || ''));
+      if (!groups[key]) groups[key] = { name: p.recipient_name || '—', phone: p.recipient_phone || '—', list: [] };
+      groups[key].list.push(p);
+    });
+    var arr = Object.keys(groups).map(function (k) { return groups[k]; });
+    arr.sort(function (a, b) { return b.list.length - a.list.length || String(a.name).localeCompare(String(b.name), 'ar'); });
+    return arr;
+  }
+  function rejectedClientTableHtml(rejected, sumFn) {
+    var groups = groupRejectedByClient(rejected);
+    if (!groups.length) return '<p class="muted">مفيش مرفوضات في الفترة دي. 🎉</p>';
+    return groups.map(function (g) {
+      return '<div class="card" style="margin-bottom:10px"><div class="title">👤 ' + esc(g.name) + ' • 📞 ' + esc(g.phone) + '</div>' +
+        '<div class="kv"><span>عدد الشحنات المرفوضة</span><b>' + fmtInt(g.list.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>إجمالي المبلغ</span><b>' + fmt(sumFn(g.list)) + ' جنيه</b></div>' +
+        '<div style="overflow-x:auto"><table class="report report-table"><thead><tr><th>رقم الشحنة</th><th>السبب</th><th>التاريخ</th><th>حالة القضية</th><th class="num">المبلغ</th></tr></thead><tbody>' +
+        g.list.map(function (p) {
+          return '<tr><td>' + esc(p.awb || '—') + '</td><td>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</td><td>' + esc(fmtDateDMY(parcelDay(p))) + '</td><td>' + esc(rejectionOutcomeLabel(p)) + '</td><td class="num">' + fmtInt(totalOf(p)) + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+    }).join('');
+  }
+  function rejectedClientText(rejected) {
+    var groups = groupRejectedByClient(rejected);
+    if (!groups.length) return 'مفيش مرفوضات.';
+    return groups.map(function (g) {
+      return g.name + ' (' + g.phone + ') — ' + g.list.length + ' شحنة: ' + g.list.map(function (p) {
+        return (p.awb || '—') + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom) + ' — ' + rejectionOutcomeLabel(p);
+      }).join('؛ ');
+    }).join('\n');
   }
   function runReportTab() {
     if (!currentUser) return;
@@ -889,6 +984,8 @@
     var out = $('#report2-output');
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2];
+      // جولة 13 — بند 69: مندوب اتمسح يظهر في التقارير "مستخدم محذوف"
+      users = withDeletedCouriers(users, parcels, events);
       var mine = visibleParcels(currentUser, users, parcels);
       // جولة 10 — بند 70 (د): الشحنة تدخل مرة واحدة بس — بتاريخ
       // تسليمها أو بيوم تأجيلها (لو اتأجلت في الفترة دي — حتى لو
@@ -898,12 +995,19 @@
       function names(arr) { return arr.map(function (p) { return p.recipient_name; }); }
       // خانة اليوم الواحد بتحكي اللي حصل في اليوم ده (من الأحداث)،
       // والفترة بتحكي الحالة في آخر يوم فيها.
-      var dayStatus = function (p) { return fromISO === toISO ? parcelStatusOnDay(p, events, toISO) : parcelDisplayStatus(p, toISO); };
+      // جولة 13: حدث 'returned' قديم بيتعامل كمرفوض (المصير بقى
+      // حقل تابع للمرفوضة مش حالة لوحده).
+      var dayStatus = function (p) {
+        var s = fromISO === toISO ? parcelStatusOnDay(p, events, toISO) : parcelDisplayStatus(p, toISO);
+        return s === 'returned' ? 'rejected' : s;
+      };
       var delivered = list.filter(function (p) { return dayStatus(p) === 'delivered'; });
       var rejected = list.filter(function (p) { return dayStatus(p) === 'rejected' || dayStatus(p) === 'failed'; });
       var rescheduled = list.filter(function (p) { return dayStatus(p) === 'rescheduled'; });
       var pending = list.filter(function (p) { return dayStatus(p) === 'pending' || p.status === 'assigned'; });
-      var returned = list.filter(function (p) { return dayStatus(p) === 'returned'; });
+      // عدد فرعي (مش خانة لوحده): المرفوضات اللي رجعت للشركة.
+      var returnedBack = list.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
+      var closedOther = list.filter(function (p) { return rejectionOutcomeOf(p) === 'other'; });
       var collected = 0;
       events.forEach(function (e) {
         if (e.status === 'delivered' && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO &&
@@ -911,8 +1015,6 @@
       });
       var byReason = {};
       rejected.forEach(function (p) { var k = p.rejection_reason || p.failure_reason || 'other'; byReason[k] = (byReason[k] || 0) + 1; });
-      var byReturnReason = {};
-      returned.forEach(function (p) { var k = p.return_reason || 'other'; byReturnReason[k] = (byReturnReason[k] || 0) + 1; });
       var label = fromISO === toISO ? 'يوم ' + fmtDateDMY(fromISO) : 'من ' + fmtDateDMY(fromISO) + ' إلى ' + fmtDateDMY(toISO);
       var teamIds = visibleUserIds(currentUser, users);
       var perCourier = teamIds.map(function (uid) {
@@ -921,7 +1023,7 @@
         var up = list.filter(function (p) { return p.assigned_to === uid || p.created_by === uid || p.handed_to === uid; });
         var uDel = up.filter(function (p) { return dayStatus(p) === 'delivered'; });
         var uRej = up.filter(function (p) { return dayStatus(p) === 'rejected' || dayStatus(p) === 'failed'; });
-        var uRet = up.filter(function (p) { return dayStatus(p) === 'returned'; });
+        var uRet = up.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
         return { user: u, received: up.length, delivered: uDel.length, rejected: uRej.length, returned: uRet.length, amount: sum(up), deliveredAmount: sum(uDel) };
       }).filter(Boolean);
       var tableRows = list.map(function (p, i) {
@@ -930,6 +1032,24 @@
       lastReport2Rows = tableRows;
       lastReport2Label = label;
       lastReport2Title = courierTitle(currentUser);
+      // جولة 13 — بند 80: تقرير المؤجلات — قايمة حية، مش تقرير فترة:
+      // أي شحنة حالتها المخزنة مؤجلة ولسه متحسمتش، مرتبة بتاريخ
+      // التأجيل (الأقرب الأول) — منتقي الفترة مبيطبّقش عليها.
+      // أول ما تتسلم أو تترفض بتختفي من هنا لوحدها (مبقتش مؤجلة).
+      var postponed = mine.filter(function (p) { return p.status === 'rescheduled'; });
+      postponed.sort(function (a, b) {
+        var d = String(a.delivery_date || '').localeCompare(String(b.delivery_date || ''));
+        return d || String(a.created_at || '').localeCompare(String(b.created_at || ''));
+      });
+      var postponedHtml = '<div class="report-section" id="postponed-report"><h3>🕐 تقرير المؤجلات (' + postponed.length + ')</h3>' +
+        (postponed.length
+          ? '<p class="muted">الشحنات اللي لسه متأجلة ومستنية — دوس على الشحنة تفتح تفاصيلها وتسلّمها أو ترفضها أو تأجلها تاني.</p><ul class="list">' +
+            postponed.map(function (p) {
+              return '<li class="parcel-row" data-postponed-open="' + p.id + '" role="button" tabindex="0">' +
+                '<div class="pr-line1"><span class="pr-name">' + esc(p.recipient_name) + '</span><span class="pr-phone">📞 ' + esc(p.recipient_phone || '—') + '</span><span class="pr-amt">' + fmtInt(totalOf(p)) + ' جنيه</span></div>' +
+                '<div class="pr-line2">' + (p.awb ? 'رقم الشحنة: <b>#' + esc(p.awb) + '</b> • ' : '') + 'استلمناها يوم ' + fmtDateDMY(p.received_date || (p.created_at || '').slice(0, 10)) + ' • متأجلة ليوم <b>' + fmtDateDMY(p.delivery_date) + '</b>' + (p.rescheduled_from ? ' • مؤجلة من يوم ' + fmtDateDMY(p.rescheduled_from) : '') + '</div></li>';
+            }).join('') + '</ul>'
+          : '<p class="muted">مفيش شحنات متأجلة مستنية. 🎉</p>') + '</div>';
       function nameList(arr) {
         if (!arr.length) return '—';
         var ns = names(arr);
@@ -944,30 +1064,36 @@
         '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">اترفضت ✗</div></div>' +
         '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجلت</div></div>' +
         '<div class="stat amber"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(returned.length) + '</div><div class="lbl">مرتجع</div></div>' +
         '</div>' +
         '<div class="report-section"><h3>📋 جدول الشحنات (' + list.length + ')</h3>' + reportTableHtml(tableRows) + '</div>' +
         '<div class="kv"><span>إجمالي المبلغ المستلم</span><b>' + fmt(sum(delivered)) + ' جنيه</b></div>' +
         (collected !== sum(delivered) ? '<div class="kv"><span>المسجّل كمتحصّل فعلًا</span><b>' + fmt(collected) + ' جنيه</b></div>' : '') +
         '<div class="report-section"><h3>✅ اللي اتسلموا (' + delivered.length + ')</h3><p>' + nameList(delivered) + '</p></div>' +
         '<div class="report-section"><h3>❌ اللي اترفضوا (' + rejected.length + ')</h3><p>' + nameList(rejected) + '</p>' +
-        (Object.keys(byReason).length ? Object.keys(byReason).map(function (k) { return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' شحنة</b></div>'; }).join('') : '') + '</div>' +
+        (Object.keys(byReason).length ? Object.keys(byReason).map(function (k) { return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' شحنة</b></div>'; }).join('') : '') +
+        '<div class="kv"><span>مرتجع للشركة</span><b>' + fmtInt(returnedBack.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>غير ذلك</span><b>' + fmtInt(closedOther.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>مفتوحة</span><b>' + fmtInt(rejected.length - returnedBack.length - closedOther.length) + ' شحنة</b></div></div>' +
+        '<div class="report-section"><h3>❌ تقرير المرفوضات — مجمّع لكل عميل (' + rejected.length + ')</h3>' + rejectedClientTableHtml(rejected, sum) + '</div>' +
         '<div class="report-section"><h3>🕐 اللي اتأجلوا (' + rescheduled.length + ')</h3><p>' + nameList(rescheduled) + '</p></div>' +
-        '<div class="report-section"><h3>↩️ المرتجع (' + returned.length + ')</h3><p>' + nameList(returned) + '</p>' +
-        (Object.keys(byReturnReason).length ? Object.keys(byReturnReason).map(function (k) { return '<div class="kv"><span>' + esc(returnLabel(k, '')) + '</span><b>' + byReturnReason[k] + ' شحنة</b></div>'; }).join('') : '') + '</div>' +
         '<div class="report-section"><h3>⏳ اللي لسه معلقين (' + pending.length + ')</h3><p>' + nameList(pending) + '</p></div>' +
         '<div class="report-section"><h3>👥 لكل مندوب</h3>' +
         (perCourier.map(function (r) {
-          return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + (r.user.code ? ' (كود: ' + esc(r.user.code) + ')' : '') + ' — استلم ' + r.received + ' • سلّم ' + r.delivered + ' (' + fmt(r.deliveredAmount) + ' جنيه) • اترفض ' + r.rejected + ' • مرتجع ' + r.returned + '</span><b>' + fmt(r.amount) + ' جنيه</b></div>';
-        }).join('') || '<p class="muted">مفيش بيانات.</p>') + '</div></div>';
+          return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + (r.user.username ? ' (@' + esc(r.user.username) + ')' : '') + (r.user.code ? ' (كود: ' + esc(r.user.code) + ')' : '') + ' — استلم ' + r.received + ' • سلّم ' + r.delivered + ' (' + fmt(r.deliveredAmount) + ' جنيه) • اترفض ' + r.rejected + ' • مرتجع للشركة ' + r.returned + '</span><b>' + fmt(r.amount) + ' جنيه</b></div>';
+        }).join('') || '<p class="muted">مفيش بيانات.</p>') + '</div>' + postponedHtml + '</div>';
       out.innerHTML = html;
+      // جولة 13 — بند 80: الدوس على صف مؤجل يفتح تفاصيل الشحنة
+      $$('#report2-output [data-postponed-open]').forEach(function (el) {
+        el.addEventListener('click', function () { currentParcelId = el.dataset.postponedOpen; showScreen('parcel-detail'); });
+      });
       lastReport2Html = html;
       lastReport2Text = courierTitle(currentUser) + ' — ' + label + '\n' +
         'شحنة مستلمة: ' + list.length + ' بإجمالي ' + fmt(sum(list)) + ' جنيه\n' +
         'اتسلم: ' + delivered.length + ' (' + fmt(sum(delivered)) + ' جنيه) — ' + names(delivered).join('، ') + '\n' +
         'اترفض: ' + rejected.length + ' — ' + names(rejected).join('، ') + '\n' +
+        'مرتجع للشركة: ' + returnedBack.length + ' — ' + names(returnedBack).join('، ') + '\n' +
+        'تقرير المرفوضات (مجمّع لكل عميل):\n' + rejectedClientText(rejected) + '\n' +
         'اتأجل: ' + rescheduled.length + ' — ' + names(rescheduled).join('، ') + '\n' +
-        'مرتجع: ' + returned.length + ' — ' + names(returned).join('، ') + '\n' +
         'معلق: ' + pending.length + ' — ' + names(pending).join('، ') + '\n' +
         'إجمالي المبلغ المستلم: ' + fmt(sum(delivered)) + ' جنيه';
       var dl = $('#report2-download'); if (dl) dl.hidden = false;
@@ -1384,7 +1510,7 @@
       name = 'home';
     }
     // من غير دخول: الصفحة الرئيسية والتسجيل وإنشاء الحساب بس
-    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin', 'trip-order', 'report', 'customers', 'customer-report', 'customer-edit'].indexOf(name) !== -1) {
+    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin', 'trip-order', 'report', 'customers', 'customer-report', 'customer-edit', 'rejected'].indexOf(name) !== -1) {
       name = 'landing';
     }
     currentScreen = name;
@@ -1405,6 +1531,7 @@
     if (name === 'trip-order') { initTripBox(); renderManualTrip(); }
     if (name === 'report') renderReportTab();
     if (name === 'customers') renderCustomers();
+    if (name === 'rejected') renderRejected();
     if (name === 'customer-report') showCustomerReport();
     if (name === 'customer-edit') renderCustomerEdit();
     if (name === 'account') renderAccount();
@@ -1455,8 +1582,8 @@
   // الأعمدة المسموح مزامنتها لكل جدول في Supabase (مطابقة لـ supabase/schema.sql).
   // أي حقل محلي زيادة (مثل _route_order) مبيتبعتش عشان الـ upsert ميفشلش.
   var SYNC_COLUMNS = {
-    users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'active', 'created_at', 'code'],
-    parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'village', 'village_custom', 'lat', 'lng', 'parcel_value', 'cod_amount', 'total_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'received_date', 'rescheduled_from', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
+    users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'active', 'suspended', 'created_at', 'code'],
+    parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'village', 'village_custom', 'lat', 'lng', 'parcel_value', 'cod_amount', 'total_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'rejection_outcome', 'rejection_outcome_note', 'delivery_date', 'received_date', 'rescheduled_from', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
     assignments: ['id', 'parcel_id', 'from_user_id', 'to_user_id', 'assigned_at'],
     events: ['id', 'parcel_id', 'user_id', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'cod_collected', 'note', 'photo_data', 'lat', 'lng', 'event_at', 'synced_at'],
     expenses: ['id', 'user_id', 'category', 'amount', 'note', 'receipt_photo', 'expense_date', 'created_at'],
@@ -1471,6 +1598,11 @@
   var SUPA_TABLE = { events: 'delivery_events', fuel: 'fuel_logs' };
   function supaTableName(table) { return SUPA_TABLE[table] || table; }
   // delivery_events هو اسم الجدول في السحابة، و events هو اسم المخزن المحلي
+  /* جولة 13 — بند 81: أعمدة التاريخ/الوقت في كل الجداول — أي قيمة
+     "" فيها لازم تتبعت null (Postgres بيرفض "" في عمود date —
+     خطأ 22007 وبيوقّف المزامنة). التنظيف هنا وقت الإرسال، فالسجلات
+     الواقفة أصلًا في الـ outbox بتتصلح من غير ما تتمسح. */
+  var SYNC_DATE_COLS = ['delivery_date', 'received_date', 'rescheduled_from', 'expense_date', 'created_at', 'updated_at', 'assigned_at', 'event_at', 'synced_at', 'logged_at', 'started_at', 'ended_at'];
   function sanitizeForSync(table, record) {
     if (table === 'app_settings') {
       return { key: record.key || 'ui_text', value: record.value || '', updated_at: record.updated_at };
@@ -1479,10 +1611,27 @@
     var cols = SYNC_COLUMNS[supaTable] || SYNC_COLUMNS[table];
     if (!cols) return null;
     var out = {};
-    cols.forEach(function (c) { if (record[c] !== undefined) out[c] = record[c]; });
+    cols.forEach(function (c) { if (record[c] !== undefined) out[c] = (SYNC_DATE_COLS.indexOf(c) !== -1 && record[c] === '') ? null : record[c]; });
     // vehicle_settings مفتاحها user_id مش id المحلي
     if (table === 'vehicle_settings' && !out.user_id && record.user_id) out.user_id = record.user_id;
     return out;
+  }
+  /* جولة 13 — بند 81: شفاء محلي لقيم "" قديمة في حقول التاريخ —
+     سجلات اتخزنت قبل الإصلاح (مثلاً rescheduled_from: "" من تراجع
+     مؤجلة) تتنضف لـ null عند الفتح، عشان متتبعتش فاضية تاني.
+     (الـ outbox نفسه بيفضّل يعيد المحاولة — syncOutbox مبيحذفش
+     اللي فشل، فبعد الإصلاح السجلات الواقفة بتتبعت لوحدها.) */
+  var EMPTY_DATE_STORES = { parcels: ['delivery_date', 'received_date', 'rescheduled_from'], expenses: ['expense_date'] };
+  function normalizeEmptyDates() {
+    Object.keys(EMPTY_DATE_STORES).forEach(function (store) {
+      dbGetAll(store).then(function (rows) {
+        rows.forEach(function (r) {
+          var dirty = false;
+          EMPTY_DATE_STORES[store].forEach(function (f) { if (r[f] === '') { r[f] = null; dirty = true; } });
+          if (dirty) { r.updated_at = new Date().toISOString(); saveRecord(store, r); }
+        });
+      });
+    });
   }
   /* الشارة: offline لو مش متوصل على السحابة (Supabase مش متوصل)
      أو النت فاصل — online لو متوصل وبيرفع أول بأول. العدد بيظهر
@@ -1668,9 +1817,13 @@
         chain = chain.then(function (acc) {
           var lid = pullLocalId(def, r);
           return dbGet(def.store, lid).then(function (local) {
-            if (!local) return dbPut(def.store, pullToLocal(def, r)).then(function () { acc.added++; return acc; });
+            // جولة 13 — بند 76: شحنة قديمة جاية من السحابة وحالتها
+            // 'returned' بتتطبيع محليًا لمرفوضة مقفولة (من غير ما
+            // ترجع تظهر كحالة مستقلة).
+            var incoming = def.store === 'parcels' ? normalizeParcelRecord(pullToLocal(def, r)) : pullToLocal(def, r);
+            if (!local) return dbPut(def.store, incoming).then(function () { acc.added++; return acc; });
             if (rowTs(r) > rowTs(local)) {
-              var merged = pullToLocal(def, r);
+              var merged = incoming;
               if (local.is_demo) merged.is_demo = true; // علامة محلية بس — بتفضل
               if (local._route_order !== undefined) merged._route_order = local._route_order;
               return dbPut(def.store, merged).then(function () { acc.updated++; return acc; });
@@ -1846,7 +1999,7 @@
     });
   }
   function refreshCurrentScreen() {
-    if (['home', 'my-parcels', 'account', 'customers', 'report', 'admin', 'users', 'pending', 'shipments', 'parcels'].indexOf(currentScreen) !== -1) showScreen(currentScreen);
+    if (['home', 'my-parcels', 'account', 'customers', 'report', 'admin', 'users', 'pending', 'shipments', 'parcels', 'rejected'].indexOf(currentScreen) !== -1) showScreen(currentScreen);
   }
   function pullFromSupabase(opts) {
     opts = opts || {};
@@ -1859,7 +2012,7 @@
       if (!client) { pullInFlight = false; return false; }
       return pullAllStores(client).then(function (totals) {
         pullInFlight = false;
-        if (totals.ok) { pullDoneThisSession = true; updateSyncBadge(); refreshCurrentScreen(); cleanupDemoDataOnce(); /* جولة 10 — بند 71: لو السحب رجّع وهمي قديم، امسحه */ }
+        if (totals.ok) { pullDoneThisSession = true; updateSyncBadge(); refreshCurrentScreen(); cleanupDemoDataOnce(); /* جولة 10 — بند 71: لو السحب رجّع وهمي قديم، امسحه */ unifyMainAdmin(); /* جولة 13 — بند 79: لو السحب رجّع أدمن رئيسي عربي شارد، وحّده */ }
         return totals;
       });
     }).catch(function () { pullInFlight = false; return false; });
@@ -1995,7 +2148,11 @@
   function loadCurrentUser() {
     var sid = getSessionId();
     if (!sid) return Promise.resolve(null);
-    return dbGet('users', sid).then(function (u) { currentUser = u; return u; });
+    return dbGet('users', sid).then(function (u) {
+      // جولة 13 — بند 69: لو الحساب اتوقف وهو مسجّل دخول، اخرجه للصفحة الرئيسية
+      if (u && u.suspended === true) { setSessionId(null); currentUser = null; return null; }
+      currentUser = u; return u;
+    });
   }
 
   /* ---------- حساب الأدمن الوحيد — بيتعمل مرة واحدة بس ----------
@@ -2037,15 +2194,94 @@
     });
   }
 
+  /* ---------- جولة 13 — بند 79: توحيد الأدمن الرئيسي ----------
+     الدليل (سكرين شوت 13:04، نسخة 1.20): شاشة "الناس المسجلة" بتجيب
+     سجلين main_admin جنب بعض — "إسلام" بالعربي • الأدمن الرئيسي،
+     و"ESLAM" بالإنجليزي • الأدمن الرئيسي (وهو "(انت)" — الجلسة
+     الحالية) — وتحت في "تحليل كل مندوب" إسلام ليه إحصائيات شحنات
+     لوحده. يعني العربي سجل شارد مالك شحنات، مش مجرد اسم.
+     اللي لقيناه: ترحيل ensureMainAdmin بيحوّل الأدمن القديم لـ ESLAM
+     بس لو اسمه المطبّع 'islam' (إنجليزي) — سجل أدمن رئيسي باسمه
+     عربي (اسلام/إسلام) مبيطابقش الشرط ده فبيعيش للأبد. المصدر
+     المرجّح: سجل قديم (من نسخة أولى) أو صف رجع من السحابة — من
+     الكود الحالي مفيش طريق يعمل أدمن رئيسي عربي جديد (التسجيل
+     وإضافة مستخدم بيعملوا courier بس، والترقية بتعمل admin مش
+     main_admin). الترحيل نفسه متوسّعش عمدًا: لو طابق 'eslam'
+     كان هيصفّر كلمة سر ESLAM الحقيقي لـ 2287 — التوحيد هنا هو
+     اللي بيسدّ الثغرة، وبيشتغل عند كل فتح.
+     الحل عند كل فتح (وبعد كل سحب ناجح): أي سجل بدور main_admin
+     واسمه المطبّع من عيلة اسلام/eslam/islam (نفس الهوية بالعربي
+     وبالإنجليزي — اسلام/eslam/islam) يتوحّد في سجل ESLAM واحد —
+     الكانوني هو اللي داخل بيه دلوقتي (الجلسة الحالية)، ولو مفيش
+     جلسة يبقى الإنجليزي، ولو مفيش إنجليزي أصلًا العربي نفسه
+     بيتسمّى ESLAM؛ المراجع بتتوحّد (نفس adoptOneUserId بتاع بند
+     73 — شحنات وأحداث وتعيينات وعملاء ومصاريف وبنزين ورحلات
+     وإعدادات وoutbox)، والمكرر بيتمسح محليًا ومن السحابة (أمر
+     delete في الـ outbox) — وشحناته بتتنقل لـ ESLAM، مبتتمسحش.
+     قاعدة الأدمن (توضيح المستخدم): الأدمن يبقى بس اللي هو يختاره
+     من اليوزرز — الطريق الوحيد للأدمن هو الترقية الصريحة من قايمة
+     المستخدمين ("خليه أدمن"). الدمج ده مبيعملش أدمن ومبيرقّيش حد:
+     المكرر بيختفي تمامًا (مش بيتحوّل أدمن مشارك)، وبعد الدمج يفضل
+     أدمن رئيسي واحد ESLAM + الأدمن المشاركين اللي هو رقّاهم بنفسه
+     بس. مستخدم عادي اسمه اسلام (دور courier) مبيتمسش أبدًا —
+     الشرط دور main_admin بس. */
+  var ISLAM_FAMILY = ['اسلام', 'eslam', 'islam'];
+  function unifyMainAdmin() {
+    return dbGetAll('users').then(function (users) {
+      var mains = users.filter(function (u) {
+        return u.role === 'main_admin' && ISLAM_FAMILY.indexOf(normalizeUsername(u.username || '')) !== -1;
+      });
+      if (!mains.length) return 0;
+      var sessionId = getSessionId();
+      var canon = null;
+      // الكانوني: اللي داخل بيه دلوقتي (من السكرين شوت: ESLAM هو "(انت)")،
+      // ولو مفيش جلسة يبقى الإنجليزي، ولو مفيش إنجليزي أصلًا يبقى أول واحد.
+      mains.forEach(function (u) { if (!canon && sessionId && String(u.id) === String(sessionId)) canon = u; });
+      if (!canon) mains.forEach(function (u) { if (!canon && normalizeUsername(u.username || '') === 'eslam') canon = u; });
+      if (!canon) canon = mains[0];
+      var chain = Promise.resolve();
+      // (ج) الاسم الظاهر للأدمن الرئيسي يتفرض ESLAM بالإنجليزي عند كل فتح
+      // (من غير ما نلمس كلمة السر — هو بيغيّرها بنفسه من الإعدادات).
+      if (canon.username !== 'ESLAM' || canon.display_name !== 'ESLAM' || canon.active !== true) {
+        chain = chain.then(function () {
+          canon.username = 'ESLAM'; canon.display_name = 'ESLAM'; canon.active = true;
+          canon.updated_at = new Date().toISOString();
+          return saveRecord('users', canon);
+        });
+      }
+      mains.forEach(function (d) {
+        if (d.id === canon.id) return;
+        chain = chain.then(function () {
+          return adoptOneUserId(d.id, canon.id).then(function () {
+            // المكرر ممكن يكون موجود على السحابة أصلًا — امسحه من هناك كمان
+            return enqueueOutbox('users', { id: d.id }, 'delete');
+          });
+        });
+      });
+      return chain.then(function () {
+        // لو الجلسة كانت على السجل المكرر، حوّلها للكانوني
+        if (sessionId && mains.some(function (d) { return String(d.id) === String(sessionId) && String(d.id) !== String(canon.id); })) {
+          setSessionId(canon.id);
+          if (currentUser && String(currentUser.id) === String(sessionId)) currentUser = canon;
+        }
+        return mains.length - 1;
+      });
+    }).catch(function () { return 0; });
+  }
+
   function boot() {
     var lv = $('#landing-version'); if (lv) lv.textContent = 'الإصدار ' + APP_VERSION;
     return loadUiText().then(function () {
       return ensureMainAdmin().then(function (users) {
         cleanupDemoDataOnce(); // جولة 10 — بند 71: تنظيف الوهمي القديم عند الترقية (من غير ما يوقّف الفتح)
-        return loadCurrentUser().then(function (me) {
-          if (me) { return flipRescheduledDue().then(function () { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); syncPushThenPull({}); }); }
-          // مش مسجّل دخول: الصفحة الرئيسية (الاسم + رسمة + زرارين بس)
-          showScreen('landing'); updateSyncBadge();
+        migrateLegacyReturned(); // جولة 13 — بند 76: شحنة قديمة 'returned' → مرفوضة مقفولة مرتجع للشركة
+        normalizeEmptyDates(); // جولة 13 — بند 81: أي "" قديمة في حقول التاريخ → null
+        return unifyMainAdmin().then(function () { // جولة 13 — بند 79: وحّد الأدمن الرئيسي في ESLAM واحد
+          return loadCurrentUser().then(function (me) {
+            if (me) { return flipRescheduledDue().then(function () { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); syncPushThenPull({}); }); }
+            // مش مسجّل دخول: الصفحة الرئيسية (الاسم + رسمة + زرارين بس)
+            showScreen('landing'); updateSyncBadge();
+          });
         });
       });
     });
@@ -2086,6 +2322,8 @@
       var u = findUser(users);
       if (!u) return 'notfound';
       if (u.active === false) { msgEl.textContent = 'حسابك لسه متفعلش — الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها ادخل تاني.'; msgEl.className = 'form-msg err'; return false; }
+      // جولة 13 — بند 69: الموقوف ميدخلش خالص
+      if (u.suspended === true) { msgEl.textContent = 'حسابك موقوف مؤقتًا — كلّم الأدمن الرئيسي.'; msgEl.className = 'form-msg err'; return false; }
       if (!u.password_hash) return 'nohash';
       return checkPass(u);
     }
@@ -2126,6 +2364,7 @@
         password_hash: h, role: data.role || 'courier', parent_id: data.parent_id || null,
         phone: data.phone || '', vehicle_type: (data.vehicle === null ? null : (data.vehicle || 'motorcycle')),
         active: (data.active === undefined ? true : !!data.active),
+        suspended: (data.suspended === true), // جولة 13 — بند 69: إيقاف مؤقت من الأدمن الرئيسي
         code: (data.code ? String(data.code).trim().slice(0, 10) : ''),
         is_demo: !!data.is_demo,
         created_at: new Date().toISOString()
@@ -2159,14 +2398,14 @@
       var mine = visibleParcels(currentUser, users, parcels);
       var list = mine.filter(function (p) { return parcelDayMatches(p, dashDate); });
       var delivered = list.filter(function (p) { return p.status === 'delivered'; });
-      var rejected = list.filter(function (p) { return p.status === 'rejected'; });
+      var rejected = list.filter(function (p) { return isRejectedParcel(p); });
       var rescheduled = list.filter(function (p) { return parcelDisplayStatus(p, dashDate) === 'rescheduled'; });
       var pending = list.filter(function (p) { return parcelDisplayStatus(p, dashDate) === 'pending' || p.status === 'assigned'; });
-      var returned = list.filter(function (p) { return p.status === 'returned'; });
-      // المفروض تستلم: إجمالي مبالغ شحنات اليوم (من غير المرتجع والمؤجلة —
+      var returnedBack = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
+      // المفروض تستلم: إجمالي مبالغ شحنات اليوم (من غير المرتجع للشركة والمؤجلة —
       // المؤجلة مش هتتلم النهاردة، هتتلم في يومها)
       var toCollect = 0;
-      list.forEach(function (p) { if (parcelDisplayStatus(p, dashDate) !== 'returned' && parcelDisplayStatus(p, dashDate) !== 'rescheduled') toCollect += totalOf(p); });
+      list.forEach(function (p) { if (rejectionOutcomeOf(p) !== 'returned' && parcelDisplayStatus(p, dashDate) !== 'rescheduled') toCollect += totalOf(p); });
       // اتحصّل فعلًا: من أحداث التسليم في اليوم ده
       var collected = 0;
       events.forEach(function (e) {
@@ -2185,7 +2424,7 @@
       if (money) money.innerHTML =
         '<div class="kv"><span>المفروض تستلم النهاردة</span><b>' + fmt(toCollect) + ' جنيه</b></div>' +
         '<div class="kv"><span>اتحصّل فعلًا من العملاء</span><b>' + fmt(collected) + ' جنيه</b></div>' +
-        '<div class="kv"><span>مرتجع</span><b>' + fmtInt(returned.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>مرفوضة</span><b>' + fmtInt(rejected.length) + ' شحنة (مرتجع للشركة: ' + fmtInt(returnedBack.length) + ')</b></div>' +
         (pending.length
           ? '<p class="note">لسه معلّق <b>' + pending.length + ' شحنة</b> — افتح «شحناتي» وعلّم عليها.</p>'
           : (list.length ? '<p class="note ok">✅ كل شحنات اليوم ده مخلصة.</p>' : '<p class="muted">مفيش شحنات في التاريخ ده.</p>'));
@@ -2305,10 +2544,10 @@
         return dd !== 0 ? dd : String(a.created_at).localeCompare(String(b.created_at));
       });
       var delivered = list.filter(function (p) { return p.status === 'delivered'; }).length;
-      var rejected = list.filter(function (p) { return p.status === 'rejected'; }).length;
+      var rejected = list.filter(function (p) { return isRejectedParcel(p); }).length;
       var rescheduled = list.filter(function (p) { return parcelDisplayStatus(p, shipmentsDate) === 'rescheduled'; }).length;
       var remaining = list.filter(function (p) { return parcelDisplayStatus(p, shipmentsDate) === 'pending' || p.status === 'assigned'; }).length;
-      var codToCollect = 0; list.forEach(function (p) { if (p.status !== 'delivered' && p.status !== 'returned') codToCollect += totalOf(p); });
+      var codToCollect = 0; list.forEach(function (p) { if (p.status !== 'delivered' && rejectionOutcomeOf(p) !== 'returned') codToCollect += totalOf(p); });
       $('#ship-summary').innerHTML =
         '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة في اليوم ده</div></div>' +
         '<div class="stat green"><div class="num">' + fmtInt(delivered) + '</div><div class="lbl">اتسلم ✓</div></div>' +
@@ -2326,24 +2565,12 @@
 
   /* ---------- الحاجات المعلّقة: كل طرد لسه مخلصش ----------
      - اللي لا اتسلم ولا اترفض (ناقص): اختيارات على كل طرد — اتسلم /
-       مرفوضة (سبب إجباري من الـ 5 أسباب + غير ذلك) / تأجيل لبكرة / مرتجع.
-     - المرفوضة: سبب الرفض + مصيرها (لسه معلّقة لحد ما تبقى مرتجع). */
+       مرفوضة (سبب إجباري من الـ 5 أسباب + غير ذلك) / تأجيل لبكرة.
+     - المرفوضة اللي لسه قضيتها مفتوحة: بتتقفل من تاب «مرفوضات»
+       (مرتجع للشركة أو غير ذلك) — مش من هنا. المقفولة مبتظهرش
+       هنا أصلًا (خلصت). */
   var pendingReject = {}; // parcelId -> { reason, custom }
-  var pendingReturn = {}; // parcelId -> { open, reason, custom }
   var pendingPostpone = {}; // parcelId -> { open, choice, date }
-  /* صندوق سبب المرتجع (في المعلّق): أسباب شائعة + غير ذلك */
-  function returnBoxHtml(p, st) {
-    var reasonBtns = RETURN_REASONS.map(function (r) {
-      return '<button type="button" class="reason-btn" data-pending-return-reason="' + p.id + ':' + r.key + '" aria-pressed="' + String(st.reason === r.key) + '">' + esc(r.label) + '</button>';
-    }).join('') + '<button type="button" class="reason-btn other" data-pending-return-reason="' + p.id + ':other" aria-pressed="' + String(st.reason === 'other') + '"><span class="ico">✏️</span>غير ذلك</button>';
-    return '<div data-return-box="' + p.id + '"' + (st.open ? '' : ' hidden') + ' style="margin-top:10px">' +
-      '<p class="muted">سبب المرتجع — اختار واحد (إجباري):</p>' +
-      '<div class="reason-grid">' + reasonBtns + '</div>' +
-      '<div' + (st.reason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
-      '<input type="text" data-return-custom-input="' + p.id + '" value="' + esc(st.custom || '') + '"></div>' +
-      '<p class="form-msg" data-return-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
-      '<button type="button" class="btn btn-secondary btn-block" data-confirm-return="' + p.id + '">↩️ تأكيد المرتجع</button></div>';
-  }
   /* صندوق التأجيل (في المعلّق): بكرة ولا تاريخ تاني؟ */
   function postponeBoxHtml(p, st) {
     var choice = st.choice || 'tomorrow';
@@ -2368,9 +2595,10 @@
       if (token !== pendingRenderToken) return; // رسم أحدث بدأ — متكتبش فوقه
       var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
       // الناقص الأول (مستلم/متوزع ولسه مخلصش)، وبعدين المرفوضة
-      var list = parcels.filter(function (p) { return p.status === 'pending' || p.status === 'assigned' || p.status === 'rejected'; });
+      // اللي لسه قضيتها مفتوحة — المقفولة خلصت ومبتظهرش هنا.
+      var list = parcels.filter(function (p) { return p.status === 'pending' || p.status === 'assigned' || (isRejectedParcel(p) && !isRejectionClosed(p)); });
       list.sort(function (a, b) {
-        var ra = a.status === 'rejected' ? 1 : 0, rb = b.status === 'rejected' ? 1 : 0;
+        var ra = isRejectedParcel(a) ? 1 : 0, rb = isRejectedParcel(b) ? 1 : 0;
         if (ra !== rb) return ra - rb;
         if (ra) return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
         return String(a.delivery_date || '').localeCompare(String(b.delivery_date || '')) ||
@@ -2379,18 +2607,18 @@
       var ul = $('#pending-list');
       ul.innerHTML = list.map(function (p) {
         var reason = rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
-        var isRejected = p.status === 'rejected';
+        var isRejected = isRejectedParcel(p);
         var head = '<li><div class="title">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
           '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + '</div>' +
           '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>';
         if (isRejected) {
           return head +
             '<div>سبب الرفض: <b>' + esc(reason || '—') + '</b></div>' +
-            '<div>المصير: <b>لسه معلّقة — ما رجعش</b></div>' +
+            '<div>حالة القضية: <b>مفتوحة — اقفلها من تاب «مرفوضات»</b></div>' +
             '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
-            '<button type="button" class="btn btn-green" data-return-company="' + p.id + '">↩️ مرتجع</button>' +
+            '<button type="button" class="btn btn-green" data-goto="rejected">❌ اقفلها من مرفوضات</button>' +
             '<button type="button" class="btn btn-secondary" data-open-parcel="' + p.id + '">فتح الطرد</button>' +
-            '</div>' + returnBoxHtml(p, pendingReturn[p.id] || {}) + '</li>';
+            '</div></li>';
         }
         // ناقص — اختيارات على كل طرد
         var st = pendingReject[p.id] || {};
@@ -2403,7 +2631,6 @@
           '<button type="button" class="btn btn-green" data-quick-delivered="' + p.id + '">✅ اتسلم</button>' +
           '<button type="button" class="btn btn-danger" data-quick-reject="' + p.id + '">❌ مرفوضة</button>' +
           '<button type="button" class="btn btn-orange" data-quick-reschedule="' + p.id + '">🕐 تأجيل</button>' +
-          '<button type="button" class="btn btn-secondary" data-quick-return="' + p.id + '">↩️ مرتجع</button>' +
           '<button type="button" class="btn btn-secondary" data-open-parcel="' + p.id + '">فتح الطرد</button>' +
           '</div>' +
           '<div class="pending-reject-box" data-reject-box="' + p.id + '"' + (st.open ? '' : ' hidden') + ' style="margin-top:10px">' +
@@ -2415,17 +2642,9 @@
           '</div>' +
           '<p class="form-msg" data-reject-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
           '<button type="button" class="btn btn-danger btn-block" data-confirm-reject="' + p.id + '">❌ تأكيد الرفض</button>' +
-          '</div>' + returnBoxHtml(p, pendingReturn[p.id] || {}) + postponeBoxHtml(p, pendingPostpone[p.id] || {}) + '</li>';
+          '</div>' + postponeBoxHtml(p, pendingPostpone[p.id] || {}) + '</li>';
       }).join('');
       $('#pending-empty').style.display = list.length ? 'none' : '';
-      $$('#pending-list [data-return-company]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var id = btn.dataset.returnCompany;
-          pendingReturn[id] = pendingReturn[id] || {};
-          pendingReturn[id].open = !pendingReturn[id].open;
-          renderPending();
-        });
-      });
       $$('#pending-list [data-open-parcel]').forEach(function (btn) {
         btn.addEventListener('click', function () { currentParcelId = btn.dataset.openParcel; showScreen('parcel-detail'); });
       });
@@ -2438,42 +2657,6 @@
           pendingPostpone[id] = pendingPostpone[id] || {};
           pendingPostpone[id].open = !pendingPostpone[id].open;
           renderPending();
-        });
-      });
-      $$('#pending-list [data-quick-return]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var id = btn.dataset.quickReturn;
-          pendingReturn[id] = pendingReturn[id] || {};
-          pendingReturn[id].open = !pendingReturn[id].open;
-          renderPending();
-        });
-      });
-      $$('#pending-list [data-pending-return-reason]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var parts = btn.dataset.pendingReturnReason.split(':');
-          var id = parts[0], key = parts[1];
-          pendingReturn[id] = pendingReturn[id] || { open: true };
-          pendingReturn[id].reason = key;
-          if (key !== 'other') pendingReturn[id].custom = '';
-          renderPending();
-        });
-      });
-      $$('#pending-list [data-return-custom-input]').forEach(function (inp) {
-        inp.addEventListener('input', function () {
-          var id = inp.dataset.returnCustomInput;
-          pendingReturn[id] = pendingReturn[id] || {};
-          pendingReturn[id].custom = inp.value;
-        });
-      });
-      $$('#pending-list [data-confirm-return]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var id = btn.dataset.confirmReturn;
-          var st = pendingReturn[id] || {};
-          var msg = $('[data-return-msg="' + id + '"]');
-          if (!st.reason) { if (msg) { msg.textContent = 'اختار سبب المرتجع الأول — إجباري.'; msg.className = 'form-msg err'; } return; }
-          if (st.reason === 'other' && !(st.custom || '').trim()) { if (msg) { msg.textContent = 'اكتب سبب المرتجع بنفسك.'; msg.className = 'form-msg err'; } return; }
-          delete pendingReturn[id];
-          returnParcel(id, st.reason, (st.custom || '').trim());
         });
       });
       $$('#pending-list [data-postpone-choice]').forEach(function (btn) {
@@ -2548,7 +2731,7 @@
       });
     });
   }
-  // تعليم سريع من شاشة المعلّق: اتسلم / تأجيل لبكرة / مرتجع — من غير صور ولا ملاحظات
+  // تعليم سريع من شاشة المعلّق: اتسلم / تأجيل لبكرة — من غير صور ولا ملاحظات
   function quickMark(parcelId, status) {
     dbGet('parcels', parcelId).then(function (p) {
       if (!p) return;
@@ -2581,24 +2764,42 @@
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
     }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
   }
-  /* مرتجع + السبب (مصير جديد للشحنة) */
-  function returnParcel(parcelId, reasonKey, reasonCustom) {
-    dbGet('parcels', parcelId).then(function (p) {
-      if (!p) return;
+  /* ---------- جولة 13 — بند 77: قفل قضية المرفوضة ----------
+     "مرتجع" مبقتش حالة للشحنة — المرفوضة بتتقفل من تاب «مرفوضات»:
+     (1) مرتجع للشركة، أو (2) غير ذلك + نص حر (مثلاً: إعدام).
+     القفل بيتسجّل كحدث (status 'rejected' + ملاحظة "قفل القضية: …")
+     وبيتزامن عادي. تغيير النتيجة = استدعاء تاني بنتيجة تانية،
+     وفتح القضية تاني بيمسح النتيجة (reopenRejection). */
+  function closeRejection(parcelId, outcome, note) {
+    return dbGet('parcels', parcelId).then(function (p) {
+      if (!p || !isRejectedParcel(p)) return false;
+      var label = outcome === 'returned' ? 'مرتجع للشركة' : 'غير ذلك' + (note ? ': ' + note : '');
       var ev = {
-        id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'returned',
-        failure_reason: reasonKey || '', rejection_reason: '', rejection_custom: '',
-        cod_collected: 0, note: 'مرتجع: ' + returnLabel(reasonKey, reasonCustom || ''), photo_data: '', lat: null, lng: null,
+        id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'rejected',
+        failure_reason: p.rejection_reason || p.failure_reason || '', rejection_reason: p.rejection_reason || p.failure_reason || '', rejection_custom: p.rejection_custom || '',
+        cod_collected: 0, note: 'قفل القضية: ' + label, photo_data: '', lat: null, lng: null,
         event_at: new Date().toISOString(), synced_at: null
       };
-      p.status = 'returned';
-      p.return_reason = reasonKey || ''; p.return_custom = reasonCustom || '';
+      p.rejection_outcome = outcome;
+      p.rejection_outcome_note = outcome === 'other' ? (note || '') : '';
       p.updated_at = new Date().toISOString();
-      return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
-    }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
+      return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); }).then(function () { return true; });
+    }).then(function (ok) { if (ok) { renderRejected(); renderPending(); renderDashboard(); renderMyParcels(); } return ok; });
   }
-  function returnToCompany(parcelId, reasonKey, reasonCustom) {
-    return returnParcel(parcelId, reasonKey || 'other', reasonCustom || '');
+  function reopenRejection(parcelId) {
+    return dbGet('parcels', parcelId).then(function (p) {
+      if (!p || !isRejectedParcel(p)) return false;
+      var ev = {
+        id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'rejected',
+        failure_reason: p.rejection_reason || p.failure_reason || '', rejection_reason: p.rejection_reason || p.failure_reason || '', rejection_custom: p.rejection_custom || '',
+        cod_collected: 0, note: 'فتح القضية تاني — رجعت مفتوحة', photo_data: '', lat: null, lng: null,
+        event_at: new Date().toISOString(), synced_at: null
+      };
+      p.rejection_outcome = null;
+      p.rejection_outcome_note = '';
+      p.updated_at = new Date().toISOString();
+      return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); }).then(function () { return true; });
+    }).then(function (ok) { if (ok) { renderRejected(); renderPending(); renderDashboard(); renderMyParcels(); } return ok; });
   }
   /* تعليق: لسه ما يعرفش دنيتها — ترجع معلقة (وتتنقل ليوم النهاردة) */
   function quickHold(parcelId) {
@@ -2612,6 +2813,7 @@
       };
       p.status = 'pending';
       p.failure_reason = ''; p.rejection_reason = ''; p.rejection_custom = '';
+      p.rejection_outcome = null; p.rejection_outcome_note = '';
       p.delivery_date = todayISO();
       p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
@@ -2631,7 +2833,8 @@
       };
       p.status = 'pending';
       p.failure_reason = ''; p.rejection_reason = ''; p.rejection_custom = '';
-      p.return_reason = ''; p.return_custom = ''; p.rescheduled_from = '';
+      p.rejection_outcome = null; p.rejection_outcome_note = '';
+      p.return_reason = ''; p.return_custom = ''; p.rescheduled_from = null; // جولة 13 — بند 81: الفاضي null مش "" ("" بيرفضها Postgres في عمود date — 22007)
       p.delivery_date = todayISO();
       p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
@@ -2642,7 +2845,9 @@
      الطرود: قايمة + إضافة + تفاصيل وتعليم
      ============================================================ */
   function parcelStatusBadge(p) {
-    return '<span class="badge ' + p.status + '">' + (STATUS_LABEL[p.status] || p.status) + '</span>';
+    // جولة 13: شحنة قديمة 'returned' شارتها "مرفوضة" (قضيتها مقفولة).
+    var st = p.status === 'returned' ? 'rejected' : p.status;
+    return '<span class="badge ' + st + '">' + (STATUS_LABEL[st] || st) + '</span>';
   }
   function parcelCard(p, users, viewedDate, events) {
     var assignee = '';
@@ -2677,6 +2882,7 @@
       var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
       var list = parcels.slice();
       if (parcelsFilter === 'today') list = list.filter(function (p) { return parcelDay(p) === todayISO(); });
+      else if (parcelsFilter === 'rejected') list = list.filter(function (p) { return isRejectedParcel(p); });
       else if (parcelsFilter !== 'all') list = list.filter(function (p) { return p.status === parcelsFilter; });
       // الترتيب الافتراضي: ترتيب الطريق المحفوظ أولًا (لو اترتب بالدور)،
       // وبعدين بالمنطقة ثم بالترتيب اللي اتسجل بيه
@@ -2717,7 +2923,7 @@
         '<div class="kv"><span>مع مين دلوقتي</span><span>' + assignee + '</span></div>' +
         '<div class="kv"><span>محاولات فاشلة</span><b>' + attempts + ' من 3</b></div>' +
         '<div style="margin-top:10px">إجمالي مبلغ الشحنة: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>' +
-        (p.status === 'returned' ? '<div>مرتجع: <b>' + esc(returnLabel(p.return_reason, p.return_custom)) + '</b></div>' : '') +
+        (isRejectedParcel(p) ? '<div>سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b></div><div>حالة القضية: <b>' + esc(rejectionOutcomeLabel(p)) + '</b></div>' : '') +
         (p.status === 'rescheduled' ? '<div>اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>' : '') +
         '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' +
         (p.recipient_phone ? '<a class="btn btn-green" href="' + telLink(p.recipient_phone) + '">📞 اتصل بالعميل</a>' : '') +
@@ -2726,17 +2932,14 @@
         '</div>' +
         '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' +
         '<button type="button" class="btn btn-secondary" id="pd-edit-btn">✏️ تعديل بيانات الشحنة</button>' +
-        ((p.status === 'delivered' || p.status === 'rejected' || p.status === 'rescheduled' || p.status === 'returned') ? '<button type="button" class="btn btn-secondary" id="pd-revert-btn">↩️ تراجع عن الحالة دي</button>' : '') +
+        ((p.status === 'delivered' || p.status === 'rejected' || p.status === 'rescheduled') ? '<button type="button" class="btn btn-secondary" id="pd-revert-btn">↩️ تراجع عن الحالة دي</button>' : '') +
         '</div></div>';
       $('#parcel-detail').innerHTML = html;
       var edBtn = $('#pd-edit-btn'); if (edBtn) edBtn.addEventListener('click', function () { openParcelEdit(currentParcelId); });
       var rvBtn = $('#pd-revert-btn'); if (rvBtn) rvBtn.addEventListener('click', function () { revertParcelStatus(currentParcelId); });
       $('#pd-cod').value = p.cod_amount || '';
-      // تاريخ التأجيل وسبب المرتجع: بيتملوا من الطرد نفسه
+      // تاريخ التأجيل: بيتملا من الطرد نفسه
       var rd2 = $('#pd-reschedule-date'); if (rd2) rd2.value = addDaysISO(parcelDay(p), 1);
-      var rr = $('#pd-return-reason'); if (rr) rr.value = p.return_reason || '';
-      var rcw = $('#pd-return-custom-wrap'); if (rcw) rcw.hidden = (p.return_reason !== 'other');
-      var rc = $('#pd-return-custom'); if (rc) rc.value = p.return_custom || '';
       // شبكة أسباب الرفض: 5 أسباب بالظبط + "غير ذلك" (بتتقرا من نصوص الواجهة)
       renderReasonGrid();
       $('#parcel-history').innerHTML = events.length ? '<div class="card"><h3>سجل الطرد</h3>' + events.slice().reverse().map(function (e) {
@@ -2798,15 +3001,6 @@
         msg.textContent = 'اكتب سبب الرفض بنفسك — إجباري مع "غير ذلك".'; msg.className = 'form-msg err'; return;
       }
     }
-    var retKey = '', retCustom = '';
-    if (status === 'returned') {
-      retKey = ($('#pd-return-reason') || {}).value || '';
-      if (!retKey) { msg.textContent = 'اختار سبب المرتجع الأول — إجباري.'; msg.className = 'form-msg err'; return; }
-      if (retKey === 'other') {
-        retCustom = ($('#pd-return-custom').value || '').trim();
-        if (!retCustom) { msg.textContent = 'اكتب سبب المرتجع بنفسك — إجباري مع "غير ذلك".'; msg.className = 'form-msg err'; return; }
-      }
-    }
     var cod = num($('#pd-cod').value, 0);
     if (status === 'delivered' && cod <= 0 && currentParcelId) {
       // تحصيل صفر مسموح (طرد مدفوع مقدمًا) — بس أكّد للمستخدم
@@ -2821,9 +3015,9 @@
         var reasonCustom = status === 'rejected' && selectedRejectReason === 'other' ? ($('#pd-reason-custom').value || '').trim() : '';
         var ev = {
           id: uid(), parcel_id: p.id, user_id: currentUser.id, status: status,
-          failure_reason: status === 'returned' ? retKey : reasonKey, rejection_reason: reasonKey, rejection_custom: reasonCustom,
+          failure_reason: reasonKey, rejection_reason: reasonKey, rejection_custom: reasonCustom,
           cod_collected: status === 'delivered' ? cod : 0,
-          note: status === 'returned' ? ('مرتجع: ' + returnLabel(retKey, retCustom)) : ($('#pd-note').value || ''), photo_data: photo || '', lat: null, lng: null,
+          note: ($('#pd-note').value || ''), photo_data: photo || '', lat: null, lng: null,
           event_at: new Date().toISOString(), synced_at: null
         };
         // GPS لحظة الفعل (لو متاح) — مش لحظة المزامنة
@@ -2835,7 +3029,6 @@
         } else { saveRecord('events', ev); }
         p.status = status;
         if (reasonKey) { p.failure_reason = reasonKey; p.rejection_reason = reasonKey; p.rejection_custom = reasonCustom; }
-        if (status === 'returned') { p.return_reason = retKey; p.return_custom = retCustom; }
         var reschedDate = '';
         if (status === 'rescheduled') {
           // هتطلع بكرة ولا بتاريخ تاني؟ — التاريخ من الخانة (بكرة افتراضي)
@@ -2846,10 +3039,10 @@
         p.updated_at = new Date().toISOString();
         return saveRecord('parcels', p).then(function () {
           var label = status === 'rejected' ? 'مرفوضة' : (STATUS_LABEL[status] || status);
-          msg.textContent = '✅ اتسجل: ' + label + (status === 'rejected' ? ' — هتلاقيها في «الحاجات المعلّقة»' : status === 'rescheduled' ? ' — اتنقلت لـ ' + fmtDateDMY(reschedDate) : status === 'returned' ? ' — مرتجع' : '');
+          msg.textContent = '✅ اتسجل: ' + label + (status === 'rejected' ? ' — هتلاقيها في «الحاجات المعلّقة»' : status === 'rescheduled' ? ' — اتنقلت لـ ' + fmtDateDMY(reschedDate) : '');
           msg.className = 'form-msg ok';
           if (navigator.vibrate) navigator.vibrate(80);
-          setTimeout(function () { showScreen((status === 'rejected' || status === 'returned') ? 'pending' : 'shipments'); }, 700);
+          setTimeout(function () { showScreen(status === 'rejected' ? 'pending' : 'shipments'); }, 700);
         });
       });
     });
@@ -3039,6 +3232,76 @@
       renderUsers();
     });
   }
+
+  /* ---------- جولة 13 — بند 69: إيقاف مؤقت / مسح مستخدم ----------
+     للأدمن الرئيسي بس. ممنوع: يوقّف أو يمسح نفسه، يوقّف أو يمسح
+     الأدمن الرئيسي. الأدمن المشارك (co-admin) يتوقّف ويتمسح عادي.
+     المسح بيمسح سجل المستخدم بس — شحناته وأحداثه بتفضل في التقارير
+     (دي سجلات وفلوس الأدمن)، والمندوب اللي سجله مش موجود بيظهر
+     في التقارير باسم "مستخدم محذوف" (withDeletedCouriers)؛
+     واللي تحته بيطلعوا لفوق لأبوه اللي كان فوقه (أو للأدمن الرئيسي
+     لو مفيش). ملحوظة مستقبلية (مش تنفيذ دلوقتي): حالة دفع/اشتراك
+     لكل مستخدم (دفع ولا مدفعش). */
+  function suspendUser(userId, suspend) {
+    if (!isMainAdmin(currentUser)) { alert('الإيقاف للأدمن الرئيسي بس.'); return; }
+    if (String(userId) === String(currentUser.id)) { alert('⛔ مينفعش توقّف نفسك.'); return; }
+    dbGet('users', userId).then(function (u) {
+      if (!u) return;
+      if (u.role === 'main_admin') { alert('⛔ مستحيل توقّف الأدمن الرئيسي (ESLAM).'); return; }
+      u.suspended = !!suspend; u.updated_at = new Date().toISOString();
+      return saveRecord('users', u).then(function () { return u; });
+    }).then(function (u) {
+      if (!u) return;
+      alert(suspend ? ('✅ ' + u.display_name + ' اتوقف مؤقتًا — مش هيقدر يدخل لحد ما تشغّله تاني.') : ('✅ ' + u.display_name + ' رجع يشتغل تاني — يقدر يدخل عادي.'));
+      renderUsers(); renderAdmin();
+    });
+  }
+  function deleteUserByAdmin(userId) {
+    if (!isMainAdmin(currentUser)) { alert('المسح للأدمن الرئيسي بس.'); return; }
+    if (String(userId) === String(currentUser.id)) { alert('⛔ مينفعش تمسح نفسك.'); return; }
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], parcels = all[1];
+      var u = null; users.forEach(function (x) { if (x.id === userId) u = x; });
+      if (!u) return;
+      if (u.role === 'main_admin') { alert('⛔ مستحيل تمسح الأدمن الرئيسي (ESLAM).'); return; }
+      var shipCount = parcels.filter(function (p) { return p.created_by === userId || p.assigned_to === userId || p.handed_to === userId; }).length;
+      var subs = users.filter(function (x) { return x.parent_id === userId; });
+      var mainAdmin = null; users.forEach(function (x) { if (x.role === 'main_admin') mainAdmin = x; });
+      var newParent = u.parent_id || (mainAdmin ? mainAdmin.id : currentUser.id);
+      var ok = confirm('⚠️ هتمسح ' + u.display_name + ' (' + (u.username || '') + ') من البرنامج خالص؟\n' +
+        '• شحناته: ' + shipCount + ' شحنة — هتفضل في التقارير (سجلات وفلوس).\n' +
+        '• اللي تحته: ' + subs.length + ' مستخدم — هيطلعوا لفوق لـ ' + (u.parent_id ? 'اللي كان فوقه' : 'الأدمن الرئيسي') + '.\n' +
+        'القرار ده نهائي — المستخدم نفسه مش هيرجع.');
+      if (!ok) return;
+      var chain = Promise.resolve();
+      subs.forEach(function (s) {
+        chain = chain.then(function () {
+          s.parent_id = newParent; s.updated_at = new Date().toISOString();
+          return saveRecord('users', s);
+        });
+      });
+      return chain.then(function () { return deleteRecord('users', userId); }).then(function () {
+        alert('✅ ' + u.display_name + ' اتمسح من البرنامج — شحناته لسه في التقارير باسم "مستخدم محذوف".');
+        renderUsers(); renderAdmin();
+      });
+    });
+  }
+  /* سجلات مناديب اتمسحت: أي id بيتشاور عليه في الشحنات/الأحداث
+     وملوش سجل مستخدم يظهر في التقارير باسم "مستخدم محذوف" —
+     عشان الفلوس والشغل ميتوهوش من التقرير لما الأدمن يمسح حد. */
+  function withDeletedCouriers(users, parcels, events) {
+    var known = {};
+    users.forEach(function (u) { known[String(u.id)] = true; });
+    var orphans = {};
+    function note(id) { if (id != null && String(id) !== '' && !known[String(id)]) orphans[String(id)] = true; }
+    (parcels || []).forEach(function (p) { note(p.created_by); note(p.assigned_to); note(p.handed_to); });
+    (events || []).forEach(function (e) { note(e.user_id); });
+    var out = users.slice();
+    Object.keys(orphans).forEach(function (id) {
+      out.push({ id: id, username: '', display_name: 'مستخدم محذوف', role: 'courier', parent_id: null, active: true, suspended: false, code: '' });
+    });
+    return out;
+  }
   function renderUserAdd() {
     if (!currentUser) return;
     var m = $('#user-msg'); if (m) { m.textContent = ''; m.className = 'form-msg'; }
@@ -3108,17 +3371,16 @@
     // جولة 12 — بند 75: اختيار الحالة يبدأ من الحالة الحالية
     editStatusChoice = {
       status: p.status, reason: p.rejection_reason || p.failure_reason || '', custom: p.rejection_custom || '',
-      returnReason: p.return_reason || '', returnCustom: p.return_custom || '',
       postponeChoice: 'tomorrow', postponeDate: addDaysISO(parcelDay(p), 1)
     };
     renderEditStatusBox();
     var rv = $('#parcel-edit-revert');
-    if (rv) rv.hidden = !(p.status === 'delivered' || p.status === 'rejected' || p.status === 'rescheduled' || p.status === 'returned');
+    if (rv) rv.hidden = !(p.status === 'delivered' || p.status === 'rejected' || p.status === 'rescheduled');
     var msg = $('#parcel-msg');
     if (msg) { msg.textContent = 'بتعدّل شحنة ' + (p.recipient_name || '') + ' — غيّر اللي عايزه واحفظ.'; msg.className = 'form-msg'; }
   }
   /* جولة 12 — بند 75: رسم صندوق تغيير الحالة في فورم التعديل —
-     الشيبس + صندوق السبب (رفض/مرتجع) أو صندوق التاريخ (تأجيل)
+     الشيبس + صندوق السبب (رفض) أو صندوق التاريخ (تأجيل)
      على حسب الحالة المختارة. */
   function renderEditStatusBox() {
     var ch = editStatusChoice; if (!ch) return;
@@ -3152,24 +3414,11 @@
         var inp = $('#parcel-edit-postpone-date'); if (inp && !inp.value) inp.value = ch.postponeDate || '';
       }
     }
-    var rt = $('#parcel-edit-return-box');
-    if (rt) {
-      rt.hidden = ch.status !== 'returned';
-      if (ch.status === 'returned') {
-        rt.innerHTML = '<p class="muted">سبب المرتجع — اختار واحد (إجباري):</p>' +
-          '<div class="reason-grid">' + RETURN_REASONS.map(function (r) {
-            return '<button type="button" class="reason-btn" data-edit-return-reason="' + r.key + '" aria-pressed="' + String(ch.returnReason === r.key) + '">' + esc(r.label) + '</button>';
-          }).join('') +
-          '<button type="button" class="reason-btn other" data-edit-return-reason="other" aria-pressed="' + String(ch.returnReason === 'other') + '"><span class="ico">✏️</span>غير ذلك</button></div>' +
-          '<div' + (ch.returnReason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
-          '<input type="text" id="parcel-edit-return-custom" value="' + esc(ch.returnCustom || '') + '"></div>';
-      }
-    }
     var m = $('#parcel-edit-status-msg'); if (m) { m.textContent = ''; m.className = 'form-msg'; }
   }
   /* تطبيق تغيير الحالة من فورم التعديل على الشحنة + تسجيله كحدث
-     (نفس قواعد المسارات السريعة: رفض بسبب، تأجيل بتاريخ، مرتجع
-     بسبب، معلقة بتصفير الأسباب، مسلّمة بتحصيل إجمالي المبلغ).
+     (نفس قواعد المسارات السريعة: رفض بسبب، تأجيل بتاريخ، معلقة
+     بتصفير الأسباب، مسلّمة بتحصيل إجمالي المبلغ).
      بترجّع الحدث (أو null لو مفيش تغيير) — والحفظ نفسه بيكمله
      الـ submit اللي بيناديها. */
   function buildEditStatusEvent(parcel, ch, oldStatus) {
@@ -3184,8 +3433,6 @@
     if (ch.status === 'rescheduled' && !target) return { error: 'اختار تاريخ التأجيل.' };
     if (ch.status === 'rejected' && !ch.reason) return { error: 'اختار سبب الرفض الأول — إجباري.' };
     if (ch.status === 'rejected' && ch.reason === 'other' && !(ch.custom || '').trim()) return { error: 'اكتب سبب الرفض بنفسك.' };
-    if (ch.status === 'returned' && !ch.returnReason) return { error: 'اختار سبب المرتجع الأول — إجباري.' };
-    if (ch.status === 'returned' && ch.returnReason === 'other' && !(ch.returnCustom || '').trim()) return { error: 'اكتب سبب المرتجع بنفسك.' };
     var ev = {
       id: uid(), parcel_id: parcel.id, user_id: currentUser.id, status: ch.status,
       failure_reason: '', rejection_reason: '', rejection_custom: '',
@@ -3195,25 +3442,25 @@
     if (ch.status === 'delivered') {
       ev.cod_collected = totalOf(parcel);
       parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
+      parcel.rejection_outcome = null; parcel.rejection_outcome_note = '';
       parcel.return_reason = ''; parcel.return_custom = '';
     } else if (ch.status === 'rejected') {
       ev.failure_reason = ch.reason; ev.rejection_reason = ch.reason; ev.rejection_custom = ch.custom || '';
       parcel.failure_reason = ch.reason; parcel.rejection_reason = ch.reason; parcel.rejection_custom = ch.custom || '';
+      parcel.rejection_outcome = null; parcel.rejection_outcome_note = '';
       parcel.return_reason = ''; parcel.return_custom = '';
     } else if (ch.status === 'rescheduled') {
       ev.note = 'اتأجلت لـ ' + target;
       parcel.rescheduled_from = parcelDay(parcel);
       parcel.delivery_date = target;
       parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
+      parcel.rejection_outcome = null; parcel.rejection_outcome_note = '';
       parcel.return_reason = ''; parcel.return_custom = '';
-    } else if (ch.status === 'returned') {
-      ev.failure_reason = ch.returnReason; ev.note = 'مرتجع: ' + returnLabel(ch.returnReason, ch.returnCustom || '');
-      parcel.return_reason = ch.returnReason; parcel.return_custom = ch.returnCustom || '';
-      parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
     } else { // pending — تراجع عن الحالة (زي زرار التراجع)
       ev.note = 'رجعت معلقة';
       parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
-      parcel.return_reason = ''; parcel.return_custom = ''; parcel.rescheduled_from = '';
+      parcel.rejection_outcome = null; parcel.rejection_outcome_note = '';
+      parcel.return_reason = ''; parcel.return_custom = ''; parcel.rescheduled_from = null; // جولة 13 — بند 81: الفاضي null مش "" (22007)
       parcel.delivery_date = todayISO();
     }
     parcel.status = ch.status;
@@ -3377,18 +3624,17 @@
       function sum(arr) { var t = 0; arr.forEach(function (p) { t += totalOf(p); }); return t; }
       var delivered = dayList.filter(function (p) { return p.status === 'delivered'; });
       var pending = dayList.filter(function (p) { return parcelDisplayStatus(p, myParcelsDate) === 'pending' || p.status === 'assigned'; });
-      var rejected = dayList.filter(function (p) { return p.status === 'rejected'; });
+      var rejected = dayList.filter(function (p) { return isRejectedParcel(p); });
       var rescheduled = dayList.filter(function (p) { return parcelDisplayStatus(p, myParcelsDate) === 'rescheduled'; });
-      var returned = dayList.filter(function (p) { return p.status === 'returned'; });
+      var returnedBack = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
       var totalLbl = myParcelsDate === todayISO() ? 'إجمالي شحنات اليوم' : 'إجمالي شحنات ' + fmtDateDMY(myParcelsDate);
       var sumEl = $('#my-parcels-summary');
       if (sumEl) sumEl.innerHTML =
         '<button type="button" class="stat stat-btn" data-my-summary-filter="all"><div class="num">' + fmtInt(dayList.length) + '</div><div class="lbl">' + esc(totalLbl) + '</div></button>' +
         '<button type="button" class="stat stat-btn green" data-my-summary-filter="delivered"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">تم التسليم ✓</div></button>' +
         '<button type="button" class="stat stat-btn amber" data-my-summary-filter="pending"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></button>' +
-        '<button type="button" class="stat stat-btn red" data-my-summary-filter="rejected"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div></button>' +
-        '<button type="button" class="stat stat-btn" data-my-summary-filter="rescheduled"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">مؤجلة</div></button>' +
-        '<button type="button" class="stat stat-btn" data-my-summary-filter="returned"><div class="num">' + fmtInt(returned.length) + '</div><div class="lbl">مرتجع</div></button>';
+        '<button type="button" class="stat stat-btn red" data-my-summary-filter="rejected"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div><div class="sub">مرتجع للشركة: ' + fmtInt(returnedBack.length) + '</div></button>' +
+        '<button type="button" class="stat stat-btn" data-my-summary-filter="rescheduled"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">مؤجلة</div></button>';
       $$('#my-parcels-summary [data-my-summary-filter]').forEach(function (b) { b.addEventListener('click', function () { setMyParcelsFilter(b.dataset.mySummaryFilter); }); });
       parcels.sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); });
       // القايمة شحنات اليوم المختار بس (تاريخ التسليم أو يوم التأجيل) —
@@ -3396,13 +3642,12 @@
       var list = parcels.filter(function (p) { return parcelDayMatches(p, myParcelsDate); }).filter(function (p) {
         if (myParcelsFilter === 'delivered') return p.status === 'delivered';
         if (myParcelsFilter === 'pending') return parcelDisplayStatus(p, myParcelsDate) === 'pending' || p.status === 'assigned';
-        if (myParcelsFilter === 'rejected') return p.status === 'rejected';
+        if (myParcelsFilter === 'rejected') return isRejectedParcel(p);
         if (myParcelsFilter === 'rescheduled') return parcelDisplayStatus(p, myParcelsDate) === 'rescheduled';
-        if (myParcelsFilter === 'returned') return p.status === 'returned';
         return true;
       }).filter(function (p) { return myParcelsMatches(p, myParcelsSearch); });
       var countEl = $('#my-parcels-count');
-      if (countEl) countEl.textContent = 'عندك ' + fmtInt(dayList.length) + ' شحنة في ' + (myParcelsDate === todayISO() ? 'النهاردة' : fmtDateDMY(myParcelsDate)) + ' — دوس على الشحنة وعلّم عليها (تسليم / رفض / مرتجع / تأجيل / تعليق).';
+      if (countEl) countEl.textContent = 'عندك ' + fmtInt(dayList.length) + ' شحنة في ' + (myParcelsDate === todayISO() ? 'النهاردة' : fmtDateDMY(myParcelsDate)) + ' — دوس على الشحنة وعلّم عليها (تسليم / رفض / تأجيل / تعليق).';
       var emptyEl = $('#my-parcels-empty');
       if (emptyEl) emptyEl.textContent = dayList.length ? '' : (myParcelsDate === todayISO() ? 'لسه مفيش شحنات — ضيف شحنة من تاب «إضافة شحنة».' : 'مفيش شحنات في التاريخ ده.');
       var ul = $('#my-parcels-list');
@@ -3410,23 +3655,20 @@
         var n = i + 1;
         var dispStatus = parcelDisplayStatus(p, myParcelsDate);
         // جولة 12 — بند 75: الصف بيتقفل على حسب الحالة *المعروضة* في
-        // اليوم المعروض (مش المخزنة): مسلّمة/مرفوضة/مؤجلة/مرتجع →
+        // اليوم المعروض (مش المخزنة): مسلّمة/مرفوضة/مؤجلة →
         // سطر واحد (الاسم + التليفون + الحالة) من غير اختيارات،
         // و"تعديل" بس هي اللي بتفضل. المعلقة بس هي اللي اختياراتها
         // ظاهرة. المؤجلة بتبان مقفولة في يوم تأجيلها، ومفتوحة
         // بالاختيارات في يومها الجديد (وهي معلقة هناك).
-        var isCollapsed = dispStatus === 'delivered' || dispStatus === 'rejected' || dispStatus === 'rescheduled' || dispStatus === 'returned';
+        var isCollapsed = dispStatus === 'delivered' || dispStatus === 'rejected' || dispStatus === 'rescheduled';
         var st = myParcelsAction[p.id] || {};
         var reschedFrom = p.status === 'rescheduled' ? rescheduledFromOf(p, events) : '';
         if (isCollapsed) {
           var doneHead = '<li class="parcel-row parcel-row-done" data-parcel-id="' + p.id + '">' +
             '<div class="pr-line1"><span class="pr-num">#' + n + '</span><span class="pr-name">' + esc(p.recipient_name) + '</span><span class="pr-phone">📞 ' + esc(p.recipient_phone || '—') + '</span>' + myParcelStatusBadge(p, myParcelsDate) +
             '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button></div>';
-          if (p.status === 'rejected') {
-            doneHead += '<div class="pr-line3">سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b></div>';
-          }
-          if (p.status === 'returned') {
-            doneHead += '<div class="pr-line3">مرتجع: <b>' + esc(returnLabel(p.return_reason, p.return_custom)) + '</b></div>';
+          if (isRejectedParcel(p)) {
+            doneHead += '<div class="pr-line3">سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b>' + (isRejectionClosed(p) ? ' • حالة القضية: <b>' + esc(rejectionOutcomeLabel(p)) + '</b>' : '') + '</div>';
           }
           if (p.status === 'rescheduled') {
             doneHead += '<div class="pr-line3">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
@@ -3453,16 +3695,6 @@
             '<input type="date" data-my-postpone-date="' + p.id + '" value="' + (st.postponeDate || tomorrow) + '" lang="ar"></div>' +
             '<p class="form-msg" data-my-postpone-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
             '<button type="button" class="btn btn-orange btn-block" data-confirm-my-postpone="' + p.id + '">🕐 تأكيد التأجيل</button></div>';
-        } else if (st.mode === 'return') {
-          var retBtns = RETURN_REASONS.map(function (r) {
-            return '<button type="button" class="reason-btn" data-my-return-reason="' + p.id + ':' + r.key + '" aria-pressed="' + String(st.reason === r.key) + '">' + esc(r.label) + '</button>';
-          }).join('') + '<button type="button" class="reason-btn other" data-my-return-reason="' + p.id + ':other" aria-pressed="' + String(st.reason === 'other') + '"><span class="ico">✏️</span>غير ذلك</button>';
-          box = '<div style="margin-top:10px"><p class="muted">سبب المرتجع — اختار واحد (إجباري):</p>' +
-            '<div class="reason-grid">' + retBtns + '</div>' +
-            '<div' + (st.reason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
-            '<input type="text" data-my-return-custom="' + p.id + '" value="' + esc(st.custom || '') + '"></div>' +
-            '<p class="form-msg" data-my-return-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
-            '<button type="button" class="btn btn-secondary btn-block" data-confirm-my-return="' + p.id + '">↩️ تأكيد المرتجع</button></div>';
         } else if (st.mode === 'reject') {
           var reasonBtns = (uiText.rejection_reasons || []).map(function (r) {
             return '<button type="button" class="reason-btn" data-my-reason="' + p.id + ':' + esc(r.key) + '" aria-pressed="' + String(st.reason === r.key) + '"><span class="ico">' + esc(r.icon || '❌') + '</span>' + esc(r.label) + '</button>';
@@ -3479,7 +3711,6 @@
           '<div class="my-row-actions">' +
           '<button type="button" class="btn btn-green btn-sm" data-my-delivered="' + p.id + '">✅ تم التسليم</button>' +
           '<button type="button" class="btn btn-danger btn-sm" data-my-reject="' + p.id + '">❌ مرفوض</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-my-return="' + p.id + '">↩️ مرتجع</button>' +
           '<button type="button" class="btn btn-orange btn-sm" data-my-postpone="' + p.id + '">🕐 تأجيل</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-hold="' + p.id + '">⏳ تعليق</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button>' +
@@ -3494,18 +3725,108 @@
       $$('#my-parcels-list [data-my-hold]').forEach(function (b) { b.addEventListener('click', function () { quickHold(b.dataset.myHold); }); });
       $$('#my-parcels-list [data-my-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myPostpone; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'postpone') ? '' : 'postpone' }; renderMyParcels(); }); });
       $$('#my-parcels-list [data-my-reject]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myReject; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'reject') ? '' : 'reject' }; renderMyParcels(); }); });
-      $$('#my-parcels-list [data-my-return]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myReturn; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'return') ? '' : 'return' }; renderMyParcels(); }); });
       $$('#my-parcels-list [data-my-postpone-choice]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.myPostponeChoice.split(':'); var id = parts[0]; myParcelsAction[id] = myParcelsAction[id] || { mode: 'postpone' }; myParcelsAction[id].postponeChoice = parts[1]; renderMyParcels(); }); });
       $$('#my-parcels-list [data-my-postpone-date]').forEach(function (inp) { inp.addEventListener('change', function () { var id = inp.dataset.myPostponeDate; myParcelsAction[id] = myParcelsAction[id] || {}; myParcelsAction[id].postponeDate = inp.value; }); });
       $$('#my-parcels-list [data-confirm-my-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmMyPostpone; var st = myParcelsAction[id] || {}; var msg = $('[data-my-postpone-msg="' + id + '"]'); var dt; if ((st.postponeChoice || 'tomorrow') === 'tomorrow') { dt = null; } else { var inp = $('[data-my-postpone-date="' + id + '"]'); dt = (inp && inp.value) || st.postponeDate; if (!dt) { if (msg) { msg.textContent = 'اختار التاريخ.'; msg.className = 'form-msg err'; } return; } } delete myParcelsAction[id]; if (dt) quickPostponeTo(id, dt); else dbGet('parcels', id).then(function (p) { if (p) quickPostponeTo(id, addDaysISO(parcelDay(p), 1)); }); }); });
-      $$('#my-parcels-list [data-my-return-reason]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.myReturnReason.split(':'); var id = parts[0]; myParcelsAction[id] = myParcelsAction[id] || { mode: 'return' }; myParcelsAction[id].reason = parts[1]; if (parts[1] !== 'other') myParcelsAction[id].custom = ''; renderMyParcels(); }); });
-      $$('#my-parcels-list [data-my-return-custom]').forEach(function (inp) { inp.addEventListener('input', function () { var id = inp.dataset.myReturnCustom; myParcelsAction[id] = myParcelsAction[id] || {}; myParcelsAction[id].custom = inp.value; }); });
-      $$('#my-parcels-list [data-confirm-my-return]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmMyReturn; var st = myParcelsAction[id] || {}; var msg = $('[data-my-return-msg="' + id + '"]'); if (!st.reason) { if (msg) { msg.textContent = 'اختار سبب المرتجع الأول — إجباري.'; msg.className = 'form-msg err'; } return; } if (st.reason === 'other' && !(st.custom || '').trim()) { if (msg) { msg.textContent = 'اكتب سبب المرتجع بنفسك.'; msg.className = 'form-msg err'; } return; } delete myParcelsAction[id]; returnParcel(id, st.reason, (st.custom || '').trim()); }); });
       $$('#my-parcels-list [data-confirm-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmPostpone; var inp = $('[data-postpone-date="' + id + '"]'); var dt = inp && inp.value; if (!dt) return; delete myParcelsAction[id]; quickPostponeTo(id, dt); }); });
       $$('#my-parcels-list [data-my-reason]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.myReason.split(':'); var id = parts[0]; myParcelsAction[id] = myParcelsAction[id] || { mode: 'reject' }; myParcelsAction[id].reason = parts[1]; if (parts[1] !== 'other') myParcelsAction[id].custom = ''; renderMyParcels(); }); });
       $$('#my-parcels-list [data-my-custom]').forEach(function (inp) { inp.addEventListener('input', function () { var id = inp.dataset.myCustom; myParcelsAction[id] = myParcelsAction[id] || {}; myParcelsAction[id].custom = inp.value; }); });
       $$('#my-parcels-list [data-confirm-my-reject]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmMyReject; var st = myParcelsAction[id] || {}; var msg = $('[data-my-reject-msg="' + id + '"]'); if (!st.reason) { if (msg) { msg.textContent = 'اختار سبب الرفض الأول — إجباري.'; msg.className = 'form-msg err'; } return; } if (st.reason === 'other' && !(st.custom || '').trim()) { if (msg) { msg.textContent = 'اكتب سبب الرفض بنفسك.'; msg.className = 'form-msg err'; } return; } delete myParcelsAction[id]; quickReject(id, st.reason, (st.custom || '').trim()); }); });
     });
+  }
+
+  /* ---------- جولة 13 — بند 77: تاب «مرفوضات» ----------
+     كل الشحنات اللي اترفضت من كل الفترات (من غير تقييد بتاريخ)،
+     بنفس قواعد الرؤية بتاعة شحناتي، الأحدث الأول. الدوس على شحنة
+     بيفتح قفل القضية: (1) مرتجع للشركة، أو (2) غير ذلك + نص حر
+     (مثلاً: إعدام). المقفولة بيبان عليها نتيجتها، و"تعديل النتيجة"
+     بيغيّرها لو اتداست غلط، و"افتح القضية تاني" بترجّعها مفتوحة. */
+  var rejectedFilter = 'all'; // all | open | closed
+  var rejectedClose = {}; // parcelId -> { open, outcome, note }
+  function renderRejected() {
+    if (!currentUser) return;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
+      var list = parcels.filter(function (p) { return isRejectedParcel(p); });
+      list.sort(function (a, b) { return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
+      // التحليلات فوق في نفس التاب
+      var closedReturned = list.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
+      var closedOther = list.filter(function (p) { return rejectionOutcomeOf(p) === 'other'; });
+      var openList = list.filter(function (p) { return !isRejectionClosed(p); });
+      var broken = list.filter(function (p) { return (p.rejection_reason || p.failure_reason) === 'damaged'; });
+      var byReason = {};
+      list.forEach(function (p) { var k = p.rejection_reason || p.failure_reason || 'other'; byReason[k] = (byReason[k] || 0) + 1; });
+      var analytics = $('#rejected-analytics');
+      if (analytics) analytics.innerHTML =
+        '<div class="stat-grid">' +
+        '<div class="stat red"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">مرفوضة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(closedReturned.length) + '</div><div class="lbl">مرتجع للشركة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(openList.length) + '</div><div class="lbl">مفتوحة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(broken.length) + '</div><div class="lbl">اتكسرت 📦</div></div>' +
+        '</div>' +
+        '<h3>حسب سبب الرفض</h3>' +
+        (Object.keys(byReason).length ? Object.keys(byReason).map(function (k) {
+          return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' شحنة</b></div>';
+        }).join('') : '<p class="muted">مفيش مرفوضات.</p>') +
+        '<h3>حسب نتيجة القفل</h3>' +
+        '<div class="kv"><span>مرتجع للشركة</span><b>' + fmtInt(closedReturned.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>غير ذلك</span><b>' + fmtInt(closedOther.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>مفتوحة</span><b>' + fmtInt(openList.length) + ' شحنة</b></div>';
+      // الفلاتر: الكل / مفتوحة / مقفولة
+      $$('#rejected-filter [data-rejected-filter]').forEach(function (c) { c.setAttribute('aria-pressed', String(c.dataset.rejectedFilter === rejectedFilter)); });
+      var shown = list.filter(function (p) {
+        if (rejectedFilter === 'open') return !isRejectionClosed(p);
+        if (rejectedFilter === 'closed') return isRejectionClosed(p);
+        return true;
+      });
+      var countEl = $('#rejected-count');
+      if (countEl) countEl.textContent = 'عندك ' + fmtInt(shown.length) + ' شحنة مرفوضة' + (rejectedFilter === 'open' ? ' مفتوحة' : rejectedFilter === 'closed' ? ' مقفولة' : '') + ' — دوس على الشحنة واقفل قضيتها.';
+      var ul = $('#rejected-list');
+      ul.innerHTML = shown.map(function (p) {
+        var st = rejectedClose[p.id] || {};
+        var closed = isRejectionClosed(p);
+        var head = '<li class="parcel-row" data-parcel-id="' + p.id + '">' +
+          '<div class="pr-line1"><span class="pr-name">' + esc(p.recipient_name) + '</span><span class="pr-phone">📞 ' + esc(p.recipient_phone || '—') + '</span><span class="pr-amt">' + fmtInt(totalOf(p)) + ' جنيه</span></div>' +
+          '<div class="pr-line2">سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b> • ' + fmtDateDMY(parcelDay(p)) + (p.awb ? ' • #' + esc(p.awb) : '') + '</div>' +
+          '<div class="pr-line3">حالة القضية: <b>' + esc(rejectionOutcomeLabel(p)) + '</b></div>';
+        var box = '';
+        if (st.open) {
+          var oc = st.outcome || (closed ? rejectionOutcomeOf(p) : 'returned');
+          box = '<div style="margin-top:10px">' +
+            '<p class="muted">اقفل القضية — اختار واحد:</p>' +
+            '<div class="chip-row" role="group" aria-label="قفل القضية">' +
+            '<button type="button" class="chip" data-rej-outcome="' + p.id + ':returned" aria-pressed="' + String(oc === 'returned') + '">↩️ مرتجع للشركة</button>' +
+            '<button type="button" class="chip" data-rej-outcome="' + p.id + ':other" aria-pressed="' + String(oc === 'other') + '">✏️ غير ذلك</button></div>' +
+            '<div' + (oc === 'other' ? '' : ' hidden') + '><label>اكتب إيه اللي حصل (مثلاً: إعدام)</label>' +
+            '<input type="text" data-rej-note="' + p.id + '" value="' + esc(st.note != null ? st.note : (p.rejection_outcome_note || '')) + '"></div>' +
+            '<p class="form-msg" data-rej-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
+            '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+            '<button type="button" class="btn btn-green btn-block" data-confirm-rej-close="' + p.id + '">💾 حفظ القفل</button>' +
+            (closed ? '<button type="button" class="btn btn-secondary" data-rej-reopen="' + p.id + '">↩️ افتح القضية تاني</button>' : '') +
+            '</div></div>';
+        }
+        return head +
+          '<div class="my-row-actions">' +
+          (closed
+            ? '<button type="button" class="btn btn-secondary btn-sm" data-rej-toggle="' + p.id + '">✏️ تعديل النتيجة</button>'
+            : '<button type="button" class="btn btn-green btn-sm" data-rej-toggle="' + p.id + '">📋 قفل القضية</button>') +
+          '<button type="button" class="btn btn-secondary btn-sm" data-rej-edit="' + p.id + '">✏️ تعديل</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-rej-open="' + p.id + '">فتح الشحنة</button>' +
+          '</div>' + box + '</li>';
+      }).join('');
+      $('#rejected-empty').style.display = shown.length ? 'none' : '';
+      $$('#rejected-list [data-rej-toggle]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.rejToggle; var cur = rejectedClose[id] || {}; rejectedClose[id] = { open: !cur.open, outcome: cur.outcome, note: cur.note }; renderRejected(); }); });
+      $$('#rejected-list [data-rej-edit]').forEach(function (b) { b.addEventListener('click', function () { openParcelEdit(b.dataset.rejEdit); }); });
+      $$('#rejected-list [data-rej-open]').forEach(function (b) { b.addEventListener('click', function () { currentParcelId = b.dataset.rejOpen; showScreen('parcel-detail'); }); });
+      $$('#rejected-list [data-rej-outcome]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.rejOutcome.split(':'); var id = parts[0]; rejectedClose[id] = rejectedClose[id] || { open: true }; rejectedClose[id].outcome = parts[1]; renderRejected(); }); });
+      $$('#rejected-list [data-rej-note]').forEach(function (inp) { inp.addEventListener('input', function () { var id = inp.dataset.rejNote; rejectedClose[id] = rejectedClose[id] || { open: true }; rejectedClose[id].note = inp.value; }); });
+      $$('#rejected-list [data-confirm-rej-close]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmRejClose; var st2 = rejectedClose[id] || {}; var oc2 = st2.outcome || 'returned'; var note2 = (st2.note || '').trim(); var msg = $('[data-rej-msg="' + id + '"]'); if (oc2 === 'other' && !note2) { if (msg) { msg.textContent = 'اكتب إيه اللي حصل — إجباري مع "غير ذلك".'; msg.className = 'form-msg err'; } return; } delete rejectedClose[id]; closeRejection(id, oc2, note2); }); });
+      $$('#rejected-list [data-rej-reopen]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.rejReopen; delete rejectedClose[id]; reopenRejection(id); }); });
+    });
+  }
+  function setRejectedFilter(f) {
+    rejectedFilter = f;
+    renderRejected();
   }
 
   /* ---------- حسابي: تحليل المبالغ المستلمة لليوم ----------
@@ -3530,9 +3851,9 @@
       function sum(arr) { var s = 0; arr.forEach(function (p) { s += totalOf(p); }); return s; }
       var delivered = list.filter(function (p) { return p.status === 'delivered'; });
       var rescheduled = list.filter(function (p) { return parcelDisplayStatus(p, accountDate) === 'rescheduled'; });
-      var rejected = list.filter(function (p) { return p.status === 'rejected'; });
+      var rejected = list.filter(function (p) { return isRejectedParcel(p); });
       var pending = list.filter(function (p) { return parcelDisplayStatus(p, accountDate) === 'pending' || p.status === 'assigned'; });
-      var returned = list.filter(function (p) { return p.status === 'returned'; });
+      var returnedBack = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
       var collected = 0;
       events.forEach(function (e) {
         if (e.status === 'delivered' && (e.event_at || '').slice(0, 10) === accountDate &&
@@ -3556,10 +3877,8 @@
         '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(rescheduled)) + ' جنيه</b></div></div>' +
         '<div class="report-section"><h3>❌ شحنات مرفوضة</h3>' +
         '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(rejected.length) + ' شحنة</b></div>' +
-        '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(rejected)) + ' جنيه</b></div></div>' +
-        '<div class="report-section"><h3>↩️ مرتجع</h3>' +
-        '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(returned.length) + ' شحنة</b></div>' +
-        '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(returned)) + ' جنيه</b></div></div>' +
+        '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(rejected)) + ' جنيه</b></div>' +
+        '<div class="kv"><span>مرتجع للشركة (من المرفوضات)</span><b>' + fmtInt(returnedBack.length) + ' شحنة</b></div></div>' +
         '<div class="card" style="text-align:center"><div class="muted">إجمالي المبلغ المستلم في اليوم ده</div>' +
         '<div class="money">' + fmtInt(receivedTotal) + ' <small>جنيه</small></div>' +
         '<p class="muted">ده اللي المفروض يكون معاك من اللي اتسلم — عدّ الفلوس اللي معاك وقارن.</p>' +
@@ -3585,10 +3904,21 @@
       return '<ul class="list' + (depth ? ' tree' : '') + '">' + kids.map(function (u) {
         var me = u.id === currentUser.id ? ' (انت)' : '';
         var badge = u.role === 'main_admin' ? ' • الأدمن الرئيسي' : (u.role === 'admin' ? ' • أدمن' : '');
+        // جولة 13 — بند 69: شارة "موقوف" للموقوف مؤقتًا
+        if (u.suspended === true) badge += ' • ⏸️ موقوف';
         var adminBtns = '';
         if (isMainAdmin(currentUser) && u.id !== currentUser.id) {
           if (u.role === 'courier') adminBtns = ' <button type="button" class="btn btn-secondary" data-promote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⭐ خليه أدمن</button>';
           else if (u.role === 'admin') adminBtns = ' <button type="button" class="btn btn-secondary" data-demote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⬇️ شيل الأدمن</button>';
+          // جولة 13 — بند 69: إيقاف مؤقت / مسح — للأدمن الرئيسي بس،
+          // مش لنفسه ومش للأدمن الرئيسي (الصف ده مش أدمن رئيسي أصلًا
+          // لو الزرار ظاهر — الأدمن الرئيسي التاني الوحيد هو هو نفسه).
+          if (u.role !== 'main_admin') {
+            adminBtns += u.suspended === true
+              ? ' <button type="button" class="btn btn-secondary" data-unsuspend-user="' + u.id + '" style="min-height:40px;padding:4px 10px">▶️ شغّله تاني</button>'
+              : ' <button type="button" class="btn btn-secondary" data-suspend-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⏸️ إيقاف مؤقت</button>';
+            adminBtns += ' <button type="button" class="btn btn-danger" data-delete-user="' + u.id + '" style="min-height:40px;padding:4px 10px">🗑️ مسح من البرنامج</button>';
+          }
         }
         // كود المندوب (جولة 7 — بند 57): للأدمن الرئيسي بس — بيظهر
         // جنب اسمه في التقرير. اختياري، وحقل فاضي يعني مفيش كود.
@@ -3599,7 +3929,7 @@
             ' <button type="button" class="btn btn-secondary" data-save-code="' + u.id + '" style="min-height:40px;padding:4px 10px">💾 حفظ الكود</button>' +
             (u.code ? ' <small>(الكود الحالي: ' + esc(u.code) + ')</small>' : '') + '</div>';
         }
-        return '<li><div class="title">' + esc(u.display_name) + me + badge + '</div>' +
+        return '<li><div class="title">' + esc(u.display_name) + (u.username ? ' (@' + esc(u.username) + ')' : '') + me + badge + '</div>' +
           (adminBtns ? '<div style="margin:4px 0 8px">' + adminBtns + '</div>' : '') +
           codeRow +
           treeHtml(u.id, depth + 1) + '</li>';
@@ -3614,8 +3944,14 @@
       var pr = e.target.closest('[data-promote-user]');
       var dm = e.target.closest('[data-demote-user]');
       var sc = e.target.closest('[data-save-code]');
+      var su = e.target.closest('[data-suspend-user]');
+      var us = e.target.closest('[data-unsuspend-user]');
+      var du = e.target.closest('[data-delete-user]');
       if (pr) promoteToAdmin(pr.dataset.promoteUser);
       else if (dm) demoteAdmin(dm.dataset.demoteUser);
+      else if (su) suspendUser(su.dataset.suspendUser, true);
+      else if (us) suspendUser(us.dataset.unsuspendUser, false);
+      else if (du) deleteUserByAdmin(du.dataset.deleteUser);
       else if (sc) {
         // حفظ كود المندوب — للأدمن الرئيسي بس (الزرار مش ظاهر لغيره أصلًا)
         if (!isMainAdmin(currentUser)) { alert('الكود للأدمن الرئيسي بس.'); return; }
@@ -3641,7 +3977,7 @@
     var mine = parcels.filter(function (p) { return p.assigned_to === userId || p.created_by === userId || p.handed_to === userId; });
     var day = mine.filter(function (p) { return !dateISO || parcelDayMatches(p, dateISO); });
     function sum(arr) { var s = 0; arr.forEach(function (p) { s += totalOf(p); }); return s; }
-    function f(st) { return day.filter(function (p) { return p.status === st; }); }
+    function f(st) { return day.filter(function (p) { return st === 'rejected' ? isRejectedParcel(p) : p.status === st; }); }
     var pend = day.filter(function (p) { return parcelDisplayStatus(p, dateISO) === 'pending' || p.status === 'assigned'; });
     return {
       total: mine.length,
@@ -3692,7 +4028,7 @@
         var today = todayISO();
         perEl.innerHTML = visible.filter(function (u) { return u.id !== currentUser.id; }).map(function (u) {
           var s = perUserStats(u.id, parcels, today);
-          return '<div class="kv"><span>👤 ' + esc(u.display_name) + '<br><small>إجمالي شحناته: ' + fmtInt(s.total) + ' • مسلّم: ' + fmtInt(s.delivered) + ' • معلّق: ' + fmtInt(s.pending) + ' • مرفوض: ' + fmtInt(s.rejected) + ' • مؤجل: ' + fmtInt(s.rescheduled) + ' • مرتجع: ' + fmtInt(parcels.filter(function (p) { return (p.assigned_to === u.id || p.created_by === u.id || p.handed_to === u.id) && p.status === 'returned' && parcelDay(p) === today; }).length) + '</small></span><b>' + fmt(s.deliveredAmt) + ' جنيه اتسلّم</b></div>';
+          return '<div class="kv"><span>👤 ' + esc(u.display_name) + '<br><small>إجمالي شحناته: ' + fmtInt(s.total) + ' • مسلّم: ' + fmtInt(s.delivered) + ' • معلّق: ' + fmtInt(s.pending) + ' • مرفوض: ' + fmtInt(s.rejected) + ' • مؤجل: ' + fmtInt(s.rescheduled) + ' • مرتجع للشركة: ' + fmtInt(parcels.filter(function (p) { return (p.assigned_to === u.id || p.created_by === u.id || p.handed_to === u.id) && isRejectedParcel(p) && rejectionOutcomeOf(p) === 'returned' && parcelDay(p) === today; }).length) + '</small></span><b>' + fmt(s.deliveredAmt) + ' جنيه اتسلّم</b></div>';
         }).join('') || '<p class="muted">مفيش مناديب تحتك لسه.</p>';
       }
     });
@@ -3900,6 +4236,8 @@
     var fromISO = dateISO;
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses'), dbGetAll('fuel')]).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2], trips = all[3], expenses = all[4], fuelLogs = all[5];
+      // جولة 13 — بند 69: مندوب اتمسح يظهر في التقارير "مستخدم محذوف"
+      users = withDeletedCouriers(users, parcels, events);
       var targetIds;
       if (scope === 'me') targetIds = [currentUser.id];
       else if (scope === 'team') targetIds = visibleUserIds(currentUser, users);
@@ -3909,7 +4247,14 @@
       var delivered = evs.filter(function (e) { return e.status === 'delivered'; });
       var failed = evs.filter(function (e) { return e.status === 'failed' || e.status === 'rejected'; });
       var rescheduled = evs.filter(function (e) { return e.status === 'rescheduled'; });
-      var returned = evs.filter(function (e) { return e.status === 'returned'; });
+      // جولة 13: المرتجع للشركة بقى قفل قضية مش حدث 'returned' —
+      // بيتعدّ من أحداث القفل ("قفل القضية: مرتجع…") أو من حدث
+      // 'returned' قديم — شحنة واحدة تتعدّ مرة واحدة بس.
+      var returnedIds = {};
+      evs.forEach(function (e) {
+        if (e.status === 'returned' || (e.note || '').indexOf('قفل القضية: مرتجع') === 0) returnedIds[e.parcel_id] = true;
+      });
+      var returned = Object.keys(returnedIds).length;
       var codCollected = 0; delivered.forEach(function (e) { codCollected += num(e.cod_collected); });
       var myTrips = trips.filter(function (t) { return targetIds.indexOf(t.user_id) !== -1 && inRange(t.started_at); });
       var km = 0; myTrips.forEach(function (t) { km += num(t.distance_km); });
@@ -3944,9 +4289,9 @@
         var visible = visibleParcels(currentUser, users, parcels);
         var missing = visible.filter(function (p) { return (parcelDisplayStatus(p, dateISO) === 'pending' || p.status === 'assigned') && parcelDay(p) <= dateISO; });
         var received = visible.filter(function (p) { return parcelDay(p) === dateISO; });
-        // المفروض تستلم اليوم: إجمالي تحصيل شحنات اليوم (من غير المرتجع)
+        // المفروض تستلم اليوم: إجمالي تحصيل شحنات اليوم (من غير المرتجع للشركة)
         var toCollectDay = 0;
-        received.forEach(function (p) { if (p.status !== 'returned') toCollectDay += totalOf(p); });
+        received.forEach(function (p) { if (rejectionOutcomeOf(p) !== 'returned') toCollectDay += totalOf(p); });
         var label = niceDate(dateISO);
         var html = '<div class="card"><h3>تقرير يومي — ' + label + '</h3>' +
           '<div class="stat-grid">' +
@@ -3955,7 +4300,7 @@
           '<div class="stat red"><div class="num">' + fmtInt(failed.length) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
           '<div class="stat amber"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجل لبكرة</div></div>' +
           '</div>' +
-          '<div class="kv"><span>مرتجع</span><b>' + fmtInt(returned.length) + ' طرد</b></div>' +
+          '<div class="kv"><span>مرتجع للشركة</span><b>' + fmtInt(returned) + ' طرد</b></div>' +
           '<div class="kv"><span>لسه مخلصش (باقي)</span><b>' + fmtInt(missing.length) + ' طرد</b></div>' +
           '<table class="report">' +
           '<tr><td>بنزين (' + fmt(km) + ' كم' + (kmInfo.label ? ' — ' + kmInfo.label : '') + ')</td><td class="num">' + (km === 0 ? '—' : '− ' + fmt(fuel)) + '</td></tr>' +
@@ -3974,8 +4319,8 @@
           '<h3>الناقص</h3>' +
           '<p>لسه متسلمش: <b>' + missing.length + ' طرد</b> (مستلم أو متوزع ولسه مخلصش). ' + (missing.length ? 'راجع قايمة «شحنات اليوم».' : 'مفيش ناقص — كل الطرود مخلصة. 🎉') + '</p>' +
           '</div>';
-        lastReportText = 'تقرير يومي ' + label + '\nاستلمت: ' + received.length + ' شحنة\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + failed.length + '\nاتأجل لبكرة: ' + rescheduled.length + '\nمرتجع: ' + returned.length + '\nباقي: ' + missing.length + '\nالمفروض تستلم: ' + fmt(toCollectDay) + ' جنيه\nإجمالي التكاليف: ' + fmt(costsTotal) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه — المفروض يورّد: ' + fmt(codToRemit) + ' جنيه';
-        lastReportRows = [['تقرير يومي', label, 'استلمت', received.length], ['تقرير يومي', label, 'اتسلم', delivered.length], ['تقرير يومي', label, 'مرفوضة', failed.length], ['تقرير يومي', label, 'اتأجل', rescheduled.length], ['تقرير يومي', label, 'مرتجع', returned.length], ['تقرير يومي', label, 'المفروض تستلم (جنيه)', Math.round(toCollectDay)], ['تقرير يومي', label, 'إجمالي التكاليف (جنيه)', Math.round(costsTotal)], ['تقرير يومي', label, 'اتحصّل (جنيه)', Math.round(codCollected)], ['تقرير يومي', label, 'المفروض يورّد (جنيه)', Math.round(codToRemit)]];
+        lastReportText = 'تقرير يومي ' + label + '\nاستلمت: ' + received.length + ' شحنة\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + failed.length + '\nاتأجل لبكرة: ' + rescheduled.length + '\nمرتجع للشركة: ' + returned + '\nباقي: ' + missing.length + '\nالمفروض تستلم: ' + fmt(toCollectDay) + ' جنيه\nإجمالي التكاليف: ' + fmt(costsTotal) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه — المفروض يورّد: ' + fmt(codToRemit) + ' جنيه';
+        lastReportRows = [['تقرير يومي', label, 'استلمت', received.length], ['تقرير يومي', label, 'اتسلم', delivered.length], ['تقرير يومي', label, 'مرفوضة', failed.length], ['تقرير يومي', label, 'اتأجل', rescheduled.length], ['تقرير يومي', label, 'مرتجع للشركة', returned], ['تقرير يومي', label, 'المفروض تستلم (جنيه)', Math.round(toCollectDay)], ['تقرير يومي', label, 'إجمالي التكاليف (جنيه)', Math.round(costsTotal)], ['تقرير يومي', label, 'اتحصّل (جنيه)', Math.round(codCollected)], ['تقرير يومي', label, 'المفروض يورّد (جنيه)', Math.round(codToRemit)]];
         if (token !== reportRunToken) return; // تشغيل أحدث بدأ — متكتبش فوقه
         $('#report-output').innerHTML = html;
 
@@ -3991,7 +4336,7 @@
           var uDel = events.filter(function (e) { return e.user_id === uid && e.status === 'delivered' && inRange(e.event_at); });
           var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
           var uHand = 0; myExpenses.forEach(function (e) { if (e.user_id === uid && e.category === 'handover') uHand += num(e.amount); });
-          return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
+          return '<div class="kv"><span>👤 ' + esc(u.display_name) + (u.username ? ' (@' + esc(u.username) + ')' : '') + ' — سلّم ' + uDel.length + ' طرد</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
         }).join('');
         $('#report-per-courier').innerHTML = rows || '<p class="muted">مفيش بيانات لمناديب تحتك في الفترة دي.</p>';
       });
@@ -4041,13 +4386,20 @@
     var scope = $('#report-scope').value || 'me';
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses'), dbGetAll('fuel')]).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2], trips = all[3], expenses = all[4], fuelLogs = all[5];
+      // جولة 13 — بند 69: مندوب اتمسح يظهر في التقارير "مستخدم محذوف"
+      users = withDeletedCouriers(users, parcels, events);
       var targetIds = scope === 'me' ? [currentUser.id] : scope === 'team' ? visibleUserIds(currentUser, users) : [scope];
       var inRange = function (iso) { return iso && iso.slice(0, 10) >= fromISO && iso.slice(0, 10) <= toISO; };
       var evs = events.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && inRange(e.event_at); });
       var delivered = evs.filter(function (e) { return e.status === 'delivered'; });
       var rejected = evs.filter(function (e) { return e.status === 'rejected' || e.status === 'failed'; });
       var rescheduled = evs.filter(function (e) { return e.status === 'rescheduled'; });
-      var returned = evs.filter(function (e) { return e.status === 'returned'; });
+      // جولة 13: زي التقرير اليومي — قفل القضية أو حدث 'returned' قديم، مرة واحدة للشحنة.
+      var returnedIds = {};
+      evs.forEach(function (e) {
+        if (e.status === 'returned' || (e.note || '').indexOf('قفل القضية: مرتجع') === 0) returnedIds[e.parcel_id] = true;
+      });
+      var returned = Object.keys(returnedIds).length;
       var visible = visibleParcels(currentUser, users, parcels);
       var received = visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; });
       var codCollected = 0; delivered.forEach(function (e) { codCollected += num(e.cod_collected); });
@@ -4079,10 +4431,10 @@
           '<div class="kv"><span><b>المفروض يورّد</b></span><b>' + fmt(codCollected - handovers) + ' جنيه</b></div>' +
           '<h3>لكل مندوب في الشهر</h3>' +
           (perCourier.map(function (r) {
-            return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + ' — سلّم ' + r.delivered + ' طرد</span><b>يجيب: ' + fmt(r.toRemit) + ' جنيه</b></div>';
+            return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + (r.user.username ? ' (@' + esc(r.user.username) + ')' : '') + ' — سلّم ' + r.delivered + ' طرد</span><b>يجيب: ' + fmt(r.toRemit) + ' جنيه</b></div>';
           }).join('') || '<p class="muted">مفيش بيانات.</p>') +
           '</div>';
-        lastReportText = 'تقرير شهري ' + monthName + '\nاستلمت: ' + received.length + '\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + rejected.length + '\nاتأجل: ' + rescheduled.length + '\nمرتجع: ' + returned.length + '\nإجمالي التكاليف: ' + fmt(costsTotal) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه';
+        lastReportText = 'تقرير شهري ' + monthName + '\nاستلمت: ' + received.length + '\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + rejected.length + '\nاتأجل: ' + rescheduled.length + '\nمرتجع للشركة: ' + returned + '\nإجمالي التكاليف: ' + fmt(costsTotal) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه';
         lastReportRows = [['تقرير شهري', monthName, 'استلمت', received.length], ['تقرير شهري', monthName, 'اتسلم', delivered.length], ['تقرير شهري', monthName, 'مرفوضة', rejected.length], ['تقرير شهري', monthName, 'إجمالي التكاليف (جنيه)', Math.round(costsTotal)], ['تقرير شهري', monthName, 'اتحصّل (جنيه)', Math.round(codCollected)]];
         if (token !== reportRunToken) return;
         $('#report-output').innerHTML = html;
@@ -4104,8 +4456,8 @@
       var users = all[0], parcels = all[1], events = all[2];
       var targetIds = scope === 'me' ? [currentUser.id] : scope === 'team' ? visibleUserIds(currentUser, users) : [scope];
       var visible = visibleParcels(currentUser, users, parcels);
-      // المرفوضة في الشهر: حالتها مرفوضة، أو اترفضت في الشهر ده وبعدين بقت مرتجع
-      // (عشان مصيرها يظهر: لسه معلّقة ولا بقت مرتجع)
+      // المرفوضة في الشهر: حالتها مرفوضة، أو اترفضت في الشهر ده وبعدين اتقفلت قضيتها
+      // (عشان مصيرها يظهر: مفتوحة ولا مرتجع للشركة ولا غير ذلك)
       var rejectedEventIds = {};
       events.forEach(function (e) {
         if ((e.status === 'rejected' || e.status === 'failed') && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO) {
@@ -4114,10 +4466,11 @@
       });
       var rejected = visible.filter(function (p) {
         return rejectedEventIds[p.id] ||
-          ((p.status === 'rejected' || p.status === 'failed') && parcelDay(p) >= fromISO && parcelDay(p) <= toISO);
+          ((p.status === 'rejected' || p.status === 'failed' || p.status === 'returned') && parcelDay(p) >= fromISO && parcelDay(p) <= toISO);
       });
-      var stillPending = rejected.filter(function (p) { return p.status !== 'returned'; }).length;
-      var returnedBack = rejected.filter(function (p) { return p.status === 'returned'; }).length;
+      var stillPending = rejected.filter(function (p) { return !isRejectionClosed(p); }).length;
+      var returnedBack = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; }).length;
+      var closedOther = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'other'; }).length;
       var byReason = {};
       rejected.forEach(function (p) {
         var k = p.rejection_reason || p.failure_reason || 'other';
@@ -4126,8 +4479,9 @@
       var monthName = new Date(month + '-01T00:00:00').toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
       var html = '<div class="card"><h3>❌ تقرير المرفوضات — ' + monthName + '</h3>' +
         '<div class="stat-grid"><div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">طرد مرفوض</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(stillPending) + '</div><div class="lbl">لسه معلّقة</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(returnedBack) + '</div><div class="lbl">مرتجع</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(stillPending) + '</div><div class="lbl">مفتوحة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(returnedBack) + '</div><div class="lbl">مرتجع للشركة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(closedOther) + '</div><div class="lbl">غير ذلك</div></div>' +
         '<div class="stat"><div class="num">' + fmtInt(visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; }).length) + '</div><div class="lbl">إجمالي شحنات الشهر</div></div></div>' +
         '<h3>الأسباب</h3>' +
         (Object.keys(byReason).map(function (k) {
@@ -4137,12 +4491,12 @@
         (rejected.map(function (p) {
           var who = '';
           if (p.assigned_to) { var u = null; users.forEach(function (x) { if (x.id === p.assigned_to) u = x; }); if (u) who = ' • مع: ' + esc(u.display_name); }
-          var fate = p.status === 'returned' ? '✅ مرتجع' : '⏳ لسه معلّقة — ما رجعش';
+          var fate = isRejectionClosed(p) ? '✅ ' + rejectionOutcomeLabel(p) : '⏳ مفتوحة';
           return '<div class="kv"><span>📦 ' + esc(p.recipient_name) + ' — ' + esc(p.district || '') + who + '<br><small>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + ' • ' + niceDate(parcelDay(p)) + '<br>المصير: ' + fate + '</small></span><b>' + fmtInt(totalOf(p)) + ' جنيه</b></div>';
         }).join('') || '<p class="muted">مفيش مرفوضات.</p>') +
         '</div>';
-      lastReportText = 'تقرير المرفوضات ' + monthName + ' — ' + rejected.length + ' طرد (لسه معلّقة: ' + stillPending + '، مرتجع: ' + returnedBack + ')\n' + rejected.map(function (p) { return p.recipient_name + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom) + ' — ' + (p.status === 'returned' ? 'مرتجع' : 'لسه معلّقة'); }).join('\n');
-      lastReportRows = rejected.map(function (p) { return ['تقرير المرفوضات', monthName, p.recipient_name, rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom), p.status === 'returned' ? 'مرتجع' : 'لسه معلّقة', totalOf(p)]; });
+      lastReportText = 'تقرير المرفوضات ' + monthName + ' — ' + rejected.length + ' طرد (مفتوحة: ' + stillPending + '، مرتجع للشركة: ' + returnedBack + '، غير ذلك: ' + closedOther + ')\n' + rejected.map(function (p) { return p.recipient_name + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom) + ' — ' + rejectionOutcomeLabel(p); }).join('\n');
+      lastReportRows = rejected.map(function (p) { return ['تقرير المرفوضات', monthName, p.recipient_name, rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom), rejectionOutcomeLabel(p), totalOf(p)]; });
       if (token !== reportRunToken) return;
       $('#report-output').innerHTML = html;
       $('#report-per-courier').innerHTML = '<p class="muted">تقرير المرفوضات بس — شوف التقرير اليومي أو الشهري لحساب المناديب.</p>';
@@ -4156,6 +4510,8 @@
     var scope = $('#report-scope').value || 'me';
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events'), dbGetAll('trips'), dbGetAll('expenses'), dbGetAll('fuel')]).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2], trips = all[3], expenses = all[4], fuelLogs = all[5];
+      // جولة 13 — بند 69: مندوب اتمسح يظهر في التقارير "مستخدم محذوف"
+      users = withDeletedCouriers(users, parcels, events);
       var targetIds = scope === 'me' ? [currentUser.id] : scope === 'team' ? visibleUserIds(currentUser, users) : [scope];
       var visible = visibleParcels(currentUser, users, parcels);
       function moneyFor(fromISO, toISO, label) {
@@ -4207,6 +4563,8 @@
 
   /* بلوك "اللي المفروض يجيبوا لك فلوس" — مشترك بين التقارير */
   function renderPerCourierBlock(users, events, parcels, expenses, fromISO, toISO) {
+    // جولة 13 — بند 69: مندوب اتمسح يظهر "مستخدم محذوف"
+    users = withDeletedCouriers(users, parcels, events);
     var teamIds = visibleUserIds(currentUser, users).filter(function (id) { return id !== currentUser.id; });
     if (!teamIds.length || currentUser.role === 'courier') {
       $('#report-per-courier').innerHTML = '<p class="muted">مفيش مناديب تحتك — انت بتشوف حسابك بس.</p>';
@@ -4218,7 +4576,7 @@
       var uDel = events.filter(function (e) { return e.user_id === uid && e.status === 'delivered' && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO; });
       var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
       var uHand = 0; expenses.forEach(function (e) { if (e.user_id === uid && e.category === 'handover' && e.expense_date >= fromISO && e.expense_date <= toISO) uHand += num(e.amount); });
-      return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
+      return '<div class="kv"><span>👤 ' + esc(u.display_name) + (u.username ? ' (@' + esc(u.username) + ')' : '') + ' — سلّم ' + uDel.length + ' طرد</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
     }).join('');
     $('#report-per-courier').innerHTML = rows || '<p class="muted">مفيش بيانات لمناديب تحتك في الفترة دي.</p>';
   }
@@ -4285,7 +4643,7 @@
       $('#account-info').innerHTML =
         '<div class="kv"><span>الاسم</span><span>' + esc(currentUser.display_name) + '</span></div>' +
         '<div class="kv"><span>اسم المستخدم</span><b>' + esc(currentUser.username) + '</b></div>' +
-        '<div class="kv"><span>انت مين هنا</span><span>' + (isMainAdmin(currentUser) ? 'الأدمن الرئيسي — بتتابع الكل' : (currentUser.role === 'admin' ? 'أدمن — بتتابع الكل' : 'مستخدم — بتشوف شغلك وشغل اللي تحتك')) + '</span></div>' +
+        '<div class="kv"><span>انت مين هنا</span><span>' + (isMainAdmin(currentUser) ? 'الأدمن الرئيسي — ' + esc(currentUser.username || '') + ' — بتتابع الكل' : (currentUser.role === 'admin' ? 'أدمن — ' + esc(currentUser.username || '') + ' — بتتابع الكل' : 'مستخدم — ' + esc(currentUser.username || '') + ' — بتشوف شغلك وشغل اللي تحتك')) + '</span></div>' +
         (isAdmin(currentUser) ? '' : '<div class="kv"><span>المركبة</span><span>' + (currentUser.vehicle_type === 'car' ? '🚗 عربية' : '🏍️ موتوسيكل') + '</span></div>') +
         countLine;
     });
@@ -4739,7 +5097,7 @@
     if (esb) {
       esb.addEventListener('click', function (e) {
         if (!editStatusChoice) return;
-        var t = (e.target && e.target.closest) ? e.target.closest('[data-edit-status],[data-edit-postpone-choice],[data-edit-reason],[data-edit-return-reason]') : null;
+        var t = (e.target && e.target.closest) ? e.target.closest('[data-edit-status],[data-edit-postpone-choice],[data-edit-reason]') : null;
         if (!t) return;
         if (t.dataset.editStatus) {
           editStatusChoice.status = t.dataset.editStatus;
@@ -4748,9 +5106,6 @@
         } else if (t.dataset.editReason) {
           editStatusChoice.reason = t.dataset.editReason;
           if (t.dataset.editReason !== 'other') editStatusChoice.custom = '';
-        } else if (t.dataset.editReturnReason) {
-          editStatusChoice.returnReason = t.dataset.editReturnReason;
-          if (t.dataset.editReturnReason !== 'other') editStatusChoice.returnCustom = '';
         }
         renderEditStatusBox();
       });
@@ -4761,7 +5116,6 @@
       esb.addEventListener('input', function (e) {
         if (!editStatusChoice) return;
         if (e.target.id === 'parcel-edit-reject-custom') editStatusChoice.custom = e.target.value;
-        if (e.target.id === 'parcel-edit-return-custom') editStatusChoice.returnCustom = e.target.value;
       });
     }
     // بند 64: المسح جوه فورم التعديل بس (مش في صف شحناتي) — نفس تأكيد
@@ -4783,7 +5137,6 @@
     $('#pd-delivered').addEventListener('click', function () { markParcel('delivered'); });
     $('#pd-rejected').addEventListener('click', function () { markParcel('rejected'); });
     $('#pd-rescheduled').addEventListener('click', function () { markParcel('rescheduled'); });
-    $('#pd-returned').addEventListener('click', function () { markParcel('returned'); });
 
     // تحليلات اليوم: تغيير التاريخ (وبيتزامن مع تاريخ شحنات اليوم)
     $('#dash-date').addEventListener('change', function () {
@@ -5119,12 +5472,13 @@
     $$('#my-parcels-filter .chip').forEach(function (chip) {
       chip.addEventListener('click', function () { setMyParcelsFilter(chip.dataset.filter); });
     });
+    // مرفوضات: فلترة الكل / مفتوحة / مقفولة
+    $$('#rejected-filter .chip').forEach(function (chip) {
+      chip.addEventListener('click', function () { setRejectedFilter(chip.dataset.rejectedFilter); });
+    });
     // عملاء: بحث
     var cs = $('#customers-search');
     if (cs) cs.addEventListener('input', function () { customersSearch = cs.value.trim(); renderCustomers(); });
-    // تفاصيل الطرد: سبب المرتجع
-    var prr = $('#pd-return-reason');
-    if (prr) prr.addEventListener('change', function () { var w = $('#pd-return-custom-wrap'); if (w) w.hidden = prr.value !== 'other'; });
 
     // ترس الإعدادات فوق (الهيدر): إعدادات / تعديل الواجهة / اللغة / خروج
     var gearBtn = $('#gear-btn'), gearMenu = $('#gear-menu');

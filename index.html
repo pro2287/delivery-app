@@ -164,7 +164,7 @@
     <section class="screen" data-screen="pending" id="screen-pending" aria-label="الحاجات المعلقة">
       <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
       <h2 data-ui-key="pending_title">⏳ الحاجات المعلّقة</h2>
-      <p class="muted">دي الطرود اللي لسه مخلصتش: اللي لا اتسلمت ولا اترفضت (علّم عليها: اتسلمت / مرفوضة / تأجيل / مرتجع)، والمرفوضة اللي مستنية تبقى مرتجع.</p>
+      <p class="muted">دي الطرود اللي لسه مخلصتش: اللي لا اتسلمت ولا اترفضت (علّم عليها: اتسلمت / مرفوضة / تأجيل)، والمرفوضة اللي لسه قضيتها مفتوحة — بتتقفل من تاب «مرفوضات».</p>
       <ul id="pending-list" class="list"></ul>
       <p class="empty-state" id="pending-empty">مفيش حاجة معلّقة — كل الطرود مخلصة. 🎉</p>
     </section>
@@ -205,7 +205,6 @@
         <button type="button" class="chip" data-filter="delivered" aria-pressed="false">اتسلم ✓</button>
         <button type="button" class="chip" data-filter="rejected" aria-pressed="false">مرفوضة ✗</button>
         <button type="button" class="chip" data-filter="rescheduled" aria-pressed="false">اتأجل</button>
-        <button type="button" class="chip" data-filter="returned" aria-pressed="false">مرتجع</button>
       </div>
       <div class="chip-row">
         <button type="button" class="btn btn-secondary" id="order-route-btn">🗺️ رتّب بالدور (أقرب جار)</button>
@@ -286,7 +285,6 @@
               <button type="button" class="chip" data-edit-status="delivered">تم التسليم ✓</button>
               <button type="button" class="chip" data-edit-status="rejected">مرفوضة ✗</button>
               <button type="button" class="chip" data-edit-status="rescheduled">مؤجلة 🕐</button>
-              <button type="button" class="chip" data-edit-status="returned">مرتجع ↩️</button>
             </div>
             <div id="parcel-edit-reject-box" hidden></div>
             <div id="parcel-edit-reschedule-box" hidden>
@@ -297,7 +295,6 @@
               </div>
               <div id="parcel-edit-postpone-date-wrap" hidden><label>اختار التاريخ</label><input type="date" id="parcel-edit-postpone-date" lang="ar"></div>
             </div>
-            <div id="parcel-edit-return-box" hidden></div>
             <p class="form-msg" id="parcel-edit-status-msg" role="status" aria-live="polite"></p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -339,22 +336,6 @@
           <input type="date" id="pd-reschedule-date" name="reschedule-date" lang="ar">
         </div>
         <div>
-          <label for="pd-return-reason">سبب المرتجع (إجباري لو هترجعها)</label>
-          <select id="pd-return-reason" name="return-reason">
-            <option value="">— اختار السبب —</option>
-            <option value="no_answer">العميل ما ردّش</option>
-            <option value="refused_customer">العميل رفض الاستلام</option>
-            <option value="not_available">العميل مش موجود</option>
-            <option value="wrong_address">العنوان غلط أو ناقص</option>
-            <option value="damaged">المنتج مكسور أو تالف</option>
-            <option value="other">غير ذلك</option>
-          </select>
-        </div>
-        <div id="pd-return-custom-wrap" hidden>
-          <label for="pd-return-custom">اكتب السبب بنفسك</label>
-          <input type="text" id="pd-return-custom" name="return-custom">
-        </div>
-        <div>
           <label for="pd-photo">صورة إثبات التسليم (اختياري — بتتضغط وتتحفظ على موبايلك)</label>
           <input type="file" id="pd-photo" name="photo" accept="image/*" capture="environment">
         </div>
@@ -362,7 +343,6 @@
         <button type="button" class="btn btn-green btn-block" id="pd-delivered">✅ اتسلم</button>
         <button type="button" class="btn btn-danger btn-block" id="pd-rejected">❌ مرفوضة</button>
         <button type="button" class="btn btn-orange btn-block" id="pd-rescheduled">🕐 تأجيل لليوم التالي</button>
-        <button type="button" class="btn btn-secondary btn-block" id="pd-returned">↩️ مرتجع</button>
       </div>
       <div id="parcel-history"></div>
     </section>
@@ -719,7 +699,6 @@
         <button type="button" class="chip" data-filter="pending" aria-pressed="false">معلقة ⏳</button>
         <button type="button" class="chip" data-filter="rejected" aria-pressed="false">مرفوضة ✗</button>
         <button type="button" class="chip" data-filter="rescheduled" aria-pressed="false">مؤجلة</button>
-        <button type="button" class="chip" data-filter="returned" aria-pressed="false">مرتجع ↩️</button>
       </div>
       <p class="muted" id="my-parcels-count"></p>
       <ul id="my-parcels-list" class="list"></ul>
@@ -848,6 +827,21 @@
       <p class="muted" id="customers-count"></p>
       <ul id="customers-list" class="list"></ul>
       <p class="empty-state" id="customers-empty">لسه مفيش عملاء محفوظين — سجّل شحنة وهيتحفظ العميل لوحده.</p>
+    </section>
+
+    <!-- ===== مرفوضات: كل الشحنات اللي اترفضت + قفل قضية كل واحدة ===== -->
+    <section class="screen" data-screen="rejected" id="screen-rejected" aria-label="مرفوضات">
+      <h2>❌ مرفوضات</h2>
+      <p class="muted">كل الشحنات اللي اترفضت من كل الفترات — اقفل قضية كل واحدة: رجّعها للشركة أو «غير ذلك».</p>
+      <div class="card" id="rejected-analytics"></div>
+      <div class="chip-row" id="rejected-filter" role="group" aria-label="فلترة المرفوضات">
+        <button type="button" class="chip" data-rejected-filter="all" aria-pressed="true">الكل</button>
+        <button type="button" class="chip" data-rejected-filter="open" aria-pressed="false">مفتوحة</button>
+        <button type="button" class="chip" data-rejected-filter="closed" aria-pressed="false">مقفولة</button>
+      </div>
+      <p class="muted" id="rejected-count"></p>
+      <ul id="rejected-list" class="list"></ul>
+      <p class="empty-state" id="rejected-empty">مفيش مرفوضات — الحمد لله. 🎉</p>
     </section>
 
     <!-- ===== تقرير عميل: إجمالي شحنات عميل واحد ===== -->
@@ -999,6 +993,7 @@
     <button type="button" data-goto="account" aria-label="حسابي"><span class="ico">💰</span>حسابي</button>
     <button type="button" data-goto="report" aria-label="تقرير"><span class="ico">📊</span>تقرير</button>
     <button type="button" data-goto="customers" aria-label="عملاء"><span class="ico">👥</span>عملاء</button>
+    <button type="button" data-goto="rejected" aria-label="مرفوضات"><span class="ico">❌</span>مرفوضات</button>
     <button type="button" data-goto="admin" id="nav-admin" aria-label="admin" hidden><span class="ico">🛡️</span>admin</button>
   </nav>
 
