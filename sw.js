@@ -1,12 +1,12 @@
 /* مندوب — Service Worker
    Cache-first for the app shell, network-first for everything else.
-   Cache name: delivery-courier-v9 (ارفع الرقم مع كل تعديل عشان
+   Cache name: delivery-courier-v10 (ارفع الرقم مع كل تعديل عشان
    النسخة القديمة متفضلش عايشة عند اللي معاهم اللينك).
    Registration is done from app.js, وبيفحص وجود تحديث على كل
    فتحة وكل 5 دقائق، وبيظهر بانر "تحديث جديد — حدّث" بدل ما
    يفضل ساكت يخدم نسخة قديمة أيام. */
 
-const CACHE_NAME = 'delivery-courier-v9';
+const CACHE_NAME = 'delivery-courier-v10';
 
 const APP_SHELL = [
   './',
@@ -16,7 +16,9 @@ const APP_SHELL = [
   './config.js',
   './manifest.webmanifest',
   './icon-512.png',
-  './icon-192.png'
+  './icon-192.png',
+  './watermark.svg',
+  './fonts/Cairo-Variable.ttf'
 ];
 
 self.addEventListener('install', (event) => {

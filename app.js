@@ -327,6 +327,33 @@
   var MAINT_CATS = ['oil', 'tyre', 'repair', 'service'];
   var OTHER_CATS = ['toll', 'parking', 'phone', 'other'];
 
+  /* ---------- المنوفية: المراكز والقرى الرسمية ----------
+     القوائم من البوابة الإلكترونية لمحافظة المنوفية وويكيبيديا
+     العربية (التقسيم الإداري لكل مركز) — "غير ذلك" بتغطي أي قرية
+     ناقصة. القرى بتتخزن محليًا فالفورم بيشتغل أوفلاين. */
+  var MONUFIA_CENTERS = ['السادات', 'شبين الكوم', 'تلا', 'منوف', 'الشهداء', 'أشمون', 'قويسنا', 'الباجور', 'بركة السبع', 'سرس الليان'];
+  var MONUFIA_VILLAGES = {
+    'السادات': ['مدينة السادات', 'الخطاطبة البلد', 'الخطاطبة المحطة', 'أبو نشابة', 'الأخماس', 'الجيار', 'الطرانة', 'منشأة سرور', 'كفر داود', 'السلام'],
+    'شبين الكوم': ['مدينة شبين الكوم', 'إصطباري', 'شبرا خلفون', 'الدلتون', 'الراهب', 'كفر العجايزة', 'العسالتة', 'ميت مسعود', 'كفر دقماق', 'البتانون', 'الكوم الأخضر', 'كفر طنبدي', 'ميت موسى', 'بتبس', 'السكرية', 'المصيلحة', 'ميت خلف', 'زوير', 'سلكا', 'ميت الموز', 'بخاتي', 'منشأة بخاتي', 'كفر الشيخ خليل', 'طنبدي', 'كفر البتانون', 'الماي', 'دكما', 'شنوفة', 'منشأة شنوان', 'مليج', 'حصة مليج', 'ميت عافية', 'شبرا باص', 'منشأة الشريكين', 'منشأة عصام', 'شنوان', 'كفر شنوان'],
+    'تلا': ['مدينة تلا', 'صفط جدام', 'جدام', 'بمم', 'الكمايشة', 'شبرا بتوش', 'كفر السادات', 'كفر العلوي', 'ميت الكرام', 'بابل', 'زنارة', 'كفر قرشوم', 'كوم الشيخ عبيد', 'منشأة محمد', 'بروى', 'كوم مازن', 'كفر محمد', 'زاوية بمم', 'قشطوخ', 'البندارية', 'كفر الشيخ شحاتة', 'طوخ دلكة', 'منية طوخ دلكة', 'كفر عسكر', 'كفر السكرية', 'سماليج', 'كفر سماليج', 'كفر جنزور', 'كفر ربيع', 'كمشيش', 'كفر صناديد', 'كفر العرب البحري', 'كفر الشرفا الغربي', 'زرقان', 'كفر زرقان', 'طنوب', 'كفر طنوب', 'ميت أبو الكوم', 'كفر ميت أبو الكوم', 'طبلوها', 'كفر طبلوها', 'القلشي', 'كفر القلشي', 'كفر بتبس', 'كفر حمام', 'منشأة السلام', 'منشأة الطوخي', 'المصارية'],
+    'منوف': ['مدينة منوف', 'منشأة سلطان', 'تتا', 'غمرين', 'منشأة غمرين', 'سنجرج', 'كفر سنجرج', 'طملاي', 'شبشير طملاي', 'برهيم', 'زاوية رزين', 'سدود', 'فيشا الكبرى', 'كفر فيشا', 'الحامول', 'دمليج', 'كفر دمليج', 'كفر السنابسة', 'صنصفط', 'دبركي', 'شبرا بلولة', 'كفر شبرا بلولة', 'كمشيش', 'جزي', 'هيت', 'سروهيت', 'ميت ربيعة', 'كفر رماح', 'الكوم الأحمر', 'العامرة', 'كفر العامرة', 'بهواش', 'بلمشت', 'كفر بلمشت', 'لبيشة', 'كفر سليمان سلامة', 'كفر العشري', 'الأميرة'],
+    'الشهداء': ['مدينة الشهداء', 'دنشواي', 'أبو كلس', 'دناصور', 'أبشادي', 'كفر عشما', 'عشما', 'العراقية', 'كفر الجلابطة', 'سلامون بحري', 'سلامون قبلي', 'زاوية الناعورة', 'نادر', 'جزيرة الحجر', 'منشأة السادات', 'كفر دنشواي', 'زاوية البقلي', 'عمروس', 'بشتامي', 'ساحل الجوابر', 'شمياطس', 'كفر الجمالة', 'سرسموس', 'كفر سرسموس', 'دراجيل', 'كفر السوالمية', 'كفر الشبع', 'كفر حجازي'],
+    'أشمون': ['مدينة أشمون', 'أبو رقبة', 'أبو عوالى', 'الأنجب', 'الحلواصى', 'البرانية', 'الخور', 'الغنامية', 'الفرعونية', 'القناطرين', 'الكوادى', 'النعناعية', 'براشيم', 'بوهة شطانوف', 'جريس', 'دروة', 'دلهوم', 'رملة الأنجب', 'ساقية أبو شعرة', 'ساقية المنقدى', 'سبك الأحد', 'سمادون', 'سملاى', 'سنتريس', 'سهواج', 'شطانوف', 'شعشاع', 'شما', 'شنشور', 'شنواى', 'شوشاى', 'صراوة', 'طليا', 'طهواى', 'قورص', 'كفر أبو رقبة', 'كفر أبو محمود', 'كفر الحما', 'كفر السيد', 'كفر الطراينة', 'كفر الغريب', 'كفر الفرعونية', 'كفر صراوة', 'كفر قورص', 'كفر عون', 'كفر منصور', 'كوم عياد', 'لبيشة', 'مجيريا', 'محلة سبك', 'منشأة جريس', 'منيل جويدة', 'منيل دويب', 'منيل عمروس', 'مونسة', 'كفر مجاهد', 'كفر عطا', 'كفر شطانوف', 'كفر الشيخ سرحان', 'كفر البدارنة', 'سمان', 'منيل عروس'],
+    'قويسنا': ['مدينة قويسنا', 'إبنهس', 'أجهور الرمل', 'أشليم', 'أم خنان', 'بجيرم', 'برة العجوز', 'بقسا', 'بني غريان', 'دملو', 'دمهوج', 'الرمالي', 'شبرا قبالة', 'شبرا بخوم', 'شرانيس', 'شمنديل', 'طه شبرا', 'العجايزة', 'منشأة أبو ذكري', 'عرب الرمل', 'قويسنا البلد', 'كفر إبنهس', 'كفر أبو الحسن', 'كفر أشليم', 'كفر الأكرم', 'كفر السلامية', 'كفر الشيخ إبراهيم', 'كفر العرب القبلي', 'كفر المنشى', 'كفر بني غريان', 'كفر زين الدين', 'كفر طه شبرا', 'كفر ميت العبسي', 'كفر ميت سراج', 'كفر هلال', 'كفر وهب', 'كفور الرمل', 'مصطاى', 'منشأة الشهيد عبد المنعم رياض', 'منشية العرب', 'منشأة دملو', 'ميت أبو شيخة', 'ميت العبسي', 'ميت العز', 'ميت القصرى', 'ميت بره', 'ميت سراج', 'كفر عبده', 'كفر أبشيش', 'منشأة أم خنان'],
+    'الباجور': ['مدينة الباجور', 'سبك الضحاك', 'إبخاص', 'القرنين', 'كفر القرنين', 'منشأة سيف', 'البرانقة', 'كفر سبك', 'مناوهلة', 'كفر مناوهلة', 'كوم الضبع', 'المقاطع', 'الأطارشة', 'المنشأة الجديدة', 'إسطنها', 'أبشيش', 'تلبنت أبشيش', 'منشأة مسجد الخضر', 'ميت الوسطى', 'بهناي', 'بير شمس', 'الكتامية', 'أسريجة', 'كفر محمود', 'جروان', 'زاوية جروان', 'شبرا زنجي', 'كفر شبرا زنجي', 'بي العرب', 'أبو سنيطة', 'كفر سنجلف القديم', 'كفر الغنامية', 'مشيرف', 'مسجد الخضر', 'ميت البيضا', 'العطف', 'كفر الخضرة', 'الخضرة', 'سمان', 'ميت عفيف', 'كفر الدوار', 'الجزيرة الشرقية', 'فيشا الصغرى', 'كفر سنجلف الجديد', 'تلوانة', 'قلتى الكبرى', 'كفر الباجور', 'سنجلف'],
+    'بركة السبع': ['مدينة بركة السبع', 'ديا الكوم', 'طنبشا', 'طوخ طنبشا', 'كفر عليم', 'هورين', 'كفر هورين', 'كفر نفرة البحري', 'كفر الشيخ طعيمة', 'أبجول', 'الحلامشة', 'كلابشو', 'أبو مشهور', 'كفر هلال', 'كفر الحمادية', 'ميت فارس', 'ميت أم صالح', 'كفر مليج', 'الغوري', 'الدبايبة', 'شنتنا الحجر', 'جنزور', 'منشأة الرافعي', 'الروضة', 'الشهيد فكري'],
+    'سرس الليان': ['مدينة سرس الليان']
+  };
+  /* إجمالي مبلغ الشحنة — اللي المفروض يستلمه من العميل. الطرود
+     القديمة مفيهاش total_amount، فبنرجع لـ cod_amount. */
+  function totalOf(p) { return num(p.total_amount != null && p.total_amount !== '' ? p.total_amount : p.cod_amount); }
+  /* اسم القرية للعرض: "غير ذلك" بتعرض الاسم المكتوب يدوي */
+  function villageLabel(p) {
+    if (!p) return '';
+    if (p.village === 'other') return p.village_custom || 'قرية تانية';
+    return p.village || p.district || '';
+  }
+
   /* ---------- شجرة المستخدمين: مين يشوف مين ----------
      الأدمن الوحيد (إسلام) بيشوف الكل. أي مستخدم تاني بيشوف
      شغله وشغل المستخدمين اللي تحته بس (من الشجرة). */
@@ -514,7 +541,7 @@
       name = 'home';
     }
     // من غير دخول: الصفحة الرئيسية والتسجيل وإنشاء الحساب بس
-    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings'].indexOf(name) !== -1) {
+    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin'].indexOf(name) !== -1) {
       name = 'landing';
     }
     currentScreen = name;
@@ -522,14 +549,21 @@
     $$('.bottom-nav button').forEach(function (b) { b.classList.toggle('active', b.dataset.goto === name); });
     var nav = $('.bottom-nav');
     if (nav) nav.style.display = (currentUser && ['landing', 'login', 'register'].indexOf(name) === -1) ? '' : 'none';
+    var navAdmin = $('#nav-admin');
+    if (navAdmin) navAdmin.hidden = !(currentUser && isAdmin(currentUser));
+    // تاب admin للأدمن بس — غيره بيرجع للرئيسية
+    if (name === 'admin' && !(currentUser && isAdmin(currentUser))) name = 'home';
     window.scrollTo(0, 0);
     stopScan();
     if (name === 'home') renderDashboard();
+    if (name === 'my-parcels') { renderMyParcels(); initTripBox(); }
+    if (name === 'account') renderAccount();
+    if (name === 'admin') renderAdmin();
     if (name === 'shipments') renderShipments();
     if (name === 'pending') renderPending();
     if (name === 'costs') applyUiText();
     if (name === 'edit-ui') renderEditUi();
-    if (name === 'parcel-add') { var pd = $('#p-date'); if (pd) pd.value = shipmentsDate || todayISO(); }
+    if (name === 'parcel-add') initParcelForm();
     if (name === 'parcels') renderParcels();
     if (name === 'parcel-detail') renderParcelDetail();
     if (name === 'assign') renderAssign();
@@ -571,7 +605,7 @@
   // أي حقل محلي زيادة (مثل _route_order) مبيتبعتش عشان الـ upsert ميفشلش.
   var SYNC_COLUMNS = {
     users: ['id', 'username', 'display_name', 'password_hash', 'role', 'parent_id', 'phone', 'vehicle_type', 'active', 'created_at'],
-    parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'lat', 'lng', 'parcel_value', 'cod_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
+    parcels: ['id', 'awb', 'recipient_name', 'recipient_phone', 'address', 'landmark', 'district', 'governorate', 'village', 'village_custom', 'lat', 'lng', 'parcel_value', 'cod_amount', 'total_amount', 'fee', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'delivery_date', 'received_date', 'assigned_to', 'handed_to', 'created_by', 'created_at', 'updated_at'],
     assignments: ['id', 'parcel_id', 'from_user_id', 'to_user_id', 'assigned_at'],
     events: ['id', 'parcel_id', 'user_id', 'status', 'failure_reason', 'rejection_reason', 'rejection_custom', 'cod_collected', 'note', 'photo_data', 'lat', 'lng', 'event_at', 'synced_at'],
     expenses: ['id', 'user_id', 'category', 'amount', 'note', 'receipt_photo', 'expense_date', 'created_at'],
@@ -839,14 +873,25 @@
   /* ---------- بيانات تجريبية (للتجربة بس — بتتمسح من الإعدادات) ---------- */
   function seedDemo() {
     return dbGetAll('users').then(function (users) {
-      if (users.length) { alert('فيه حسابات موجودة أصلًا — امسح كل البيانات من الإعدادات الأول لو عايز تبدأ بالتجريبي.'); return false; }
+      // الأدمن الرئيسي بيتعمل لوحده أول ما التطبيق يفتح، فالتجريبي بيشتغل
+      // حتى لو حساب الأدمن موجود — بس لو فيه أي حسابات تانية، لازم تمسح الأول
+      var onlyAdmin = users.length === 1 && users[0].role === 'main_admin';
+      if (users.length && !onlyAdmin) { alert('فيه حسابات موجودة أصلًا — امسح كل البيانات من الإعدادات الأول لو عايز تبدأ بالتجريبي.'); return false; }
       var islam, omar, mohamed;
-      return createUserRecord({ name: 'ESLAM', username: 'ESLAM', password: '2287', role: 'main_admin', vehicle: null, active: true })
-        .then(function (u) { islam = u; return createUserRecord({ name: 'عمر', username: 'omar', password: 'omar123', role: 'courier', parent_id: islam.id, vehicle: 'motorcycle' }); })
+      var head = Promise.resolve();
+      if (onlyAdmin) { islam = users[0]; }
+      else {
+        head = head.then(function () {
+          return createUserRecord({ name: 'ESLAM', username: 'ESLAM', password: '2287', role: 'main_admin', vehicle: null, active: true });
+        }).then(function (u) { islam = u; });
+      }
+      return head
+        .then(function () { return createUserRecord({ name: 'عمر', username: 'omar', password: 'omar123', role: 'courier', parent_id: islam.id, vehicle: 'motorcycle' }); })
         .then(function (u) { omar = u; return createUserRecord({ name: 'محمد', username: 'mohamed', password: 'mohamed123', role: 'courier', parent_id: islam.id, vehicle: 'car' }); })
         .then(function (u) {
           mohamed = u;
-          var districts = ['مدينة نصر', 'المعادي', 'شبرا', 'فيصل', 'التجمع'];
+          var districts = ['شبين الكوم', 'تلا', 'منوف', 'أشمون', 'قويسنا'];
+          var villages = { 'شبين الكوم': 'مليج', 'تلا': 'كفر ربيع', 'منوف': 'منشأة سلطان', 'أشمون': 'شما', 'قويسنا': 'إبنهس' };
           var names = ['أحمد علي', 'سارة حسن', 'محمود إبراهيم', 'منى عبد الله', 'كريم سعيد', 'هند محمد', 'يوسف أحمد', 'نورا خالد', 'عمر فاروق', 'ليلى سمير',
             'طارق حسن', 'أمينة علي', 'حسن مصطفى', 'رنا أحمد', 'إبراهيم سيد', 'فاطمة علي', 'مصطفى كمال', 'دنيا محمد', 'شريف عادل', 'آية حسن'];
           var chain = Promise.resolve();
@@ -859,11 +904,12 @@
                 recipient_phone: '010' + String(10000000 + i * 12345).slice(0, 8),
                 address: 'شارع ' + (i + 1) + '، عمارة ' + (i + 2) + '، الدور ' + ((i % 5) + 1) + '، شقة ' + ((i % 10) + 1),
                 landmark: i % 2 ? 'جنب الجامع' : 'قدام الصيدلية',
-                district: districts[i % districts.length], governorate: 'القاهرة',
+                district: districts[i % districts.length], governorate: 'المنوفية',
+                village: villages[districts[i % districts.length]], village_custom: '',
                 lat: null, lng: null,
-                parcel_value: cod + 100, cod_amount: cod, fee: 25,
+                parcel_value: cod + 100, cod_amount: cod, total_amount: cod, fee: 25,
                 status: 'assigned', failure_reason: '', rejection_reason: '', rejection_custom: '',
-                delivery_date: todayISO(),
+                delivery_date: todayISO(), received_date: todayISO(),
                 assigned_to: to.id, handed_to: to.id,
                 created_by: islam.id, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
               };
@@ -920,10 +966,11 @@
     });
   }
 
-  /* ---------- تحليلات اليوم: أول شاشة بعد الدخول (مفيش صفحة رئيسية) ----------
-     أرقام اليوم بس (شحنات وفلوس): دخل كام، وصل كام، معلّق كام، ناقص كام،
-     اتأجل كام، والمفروض تستلم كام — ومعاها زرار "أضف شحنات اليوم".
-     الأدمن شايف الكل، والمندوب شايف شغله وشغل اللي تحته بس. */
+  /* ---------- الصفحة الرئيسية: اللوجو + التاريخ فوق + إجماليات اليوم ----------
+     يوم بيوم (مش شهر بشهر): التاريخ فوق، وإجماليات شحنات اليوم اللي
+     ضافها: مسجلة / مسلمة / معلقة (لسه ما اتحددش مؤجلة ولا مرفوضة) /
+     مرفوضة / مؤجلة + المفروض تستلم كام النهاردة (إجمالي مبالغ الشحنات).
+     مفيش زرار "إضافة شحنة" هنا — الإضافة من تاب "إضافة شحنة" تحت. */
   var dashDate = todayISO();
   var dashRenderToken = 0; // آخر رسم للوحة بس هو اللي يكتب (عشان رسم قديم متأخر ما يكتبش فوق رسم أحدث)
   function renderDashboard() {
@@ -932,9 +979,11 @@
     var token = ++dashRenderToken;
     var d = $('#dash-date');
     if (d) { if (!d.value) d.value = dashDate; dashDate = d.value; shipmentsDate = dashDate; }
-    $('#dash-hello').textContent = 'أهلاً بيك يا ' + currentUser.display_name + ' — ' +
-      (isMainAdmin(currentUser) ? 'الأدمن الرئيسي — بتتابع كل الشغل' :
-        (currentUser.role === 'admin' ? 'أدمن — بتتابع كل الشغل' : 'بتشوف شغلك وشغل اللي تحتك'));
+    var line = $('#dash-date-line');
+    if (line) {
+      var dd = new Date(dashDate + 'T00:00:00');
+      line.textContent = '📅 اليوم: ' + dd.getDate() + '/' + (dd.getMonth() + 1) + '/' + dd.getFullYear() + ' — ' + niceDate(dashDate);
+    }
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
       if (token !== dashRenderToken) return; // رسم أحدث بدأ — متكتبش فوقه
       var users = all[0], parcels = all[1], events = all[2];
@@ -943,11 +992,11 @@
       var delivered = list.filter(function (p) { return p.status === 'delivered'; });
       var rejected = list.filter(function (p) { return p.status === 'rejected'; });
       var rescheduled = list.filter(function (p) { return p.status === 'rescheduled'; });
-      var missing = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      var pending = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
       var returned = list.filter(function (p) { return p.status === 'returned'; });
-      // المفروض تستلم: إجمالي تحصيل شحنات اليوم (من غير اللي رجع للشركة)
+      // المفروض تستلم: إجمالي مبالغ شحنات اليوم (من غير اللي رجع للشركة)
       var toCollect = 0;
-      list.forEach(function (p) { if (p.status !== 'returned') toCollect += num(p.cod_amount); });
+      list.forEach(function (p) { if (p.status !== 'returned') toCollect += totalOf(p); });
       // اتحصّل فعلًا: من أحداث التسليم في اليوم ده
       var collected = 0;
       events.forEach(function (e) {
@@ -959,23 +1008,24 @@
       delivered.forEach(function (p) { feesDelivered += num(p.fee); });
       var stats = $('#dash-stats');
       if (stats) stats.innerHTML =
-        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة دخلت</div></div>' +
-        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلمت ✓</div></div>' +
-        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">معلّقة (مرفوضة) ⏳</div></div>' +
-        '<div class="stat amber"><div class="num">' + fmtInt(missing.length) + '</div><div class="lbl">ناقصة (لسه مخلصتش)</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجلت لبكرة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة مسجلة</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">مسلمة ✓</div></div>' +
+        '<div class="stat amber"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">مؤجلة</div></div>' +
         '<div class="stat"><div class="num">' + fmtInt(toCollect) + '</div><div class="lbl">جنيه — المفروض تستلم</div></div>';
       var money = $('#dash-money');
       if (money) money.innerHTML =
-        '<div class="kv"><span>المفروض تستلم (تحصيل شحنات اليوم)</span><b>' + fmt(toCollect) + ' جنيه</b></div>' +
+        '<div class="kv"><span>المفروض تستلم النهاردة</span><b>' + fmt(toCollect) + ' جنيه</b></div>' +
         '<div class="kv"><span>اتحصّل فعلًا من العملاء</span><b>' + fmt(collected) + ' جنيه</b></div>' +
-        '<div class="kv"><span>مقابل التوصيل عن اللي اتسلم (' + delivered.length + ' طرد)</span><b>' + fmt(feesDelivered) + ' جنيه</b></div>' +
-        '<div class="kv"><span>رجّع للشركة</span><b>' + fmtInt(returned.length) + ' طرد</b></div>' +
-        (missing.length
-          ? '<p class="note">لسه ناقصك <b>' + missing.length + ' شحنة</b> مخلصتش — افتح «الحاجات المعلّقة» وعلّم عليها.</p>'
-          : (list.length ? '<p class="note ok">✅ كل شحنات اليوم ده مخلصة — مفيش ناقص.</p>' : '<p class="muted">مفيش شحنات في التاريخ ده — اضغط «أضف شحنات اليوم».</p>'));
+        '<div class="kv"><span>مقابل التوصيل عن اللي اتسلم (' + delivered.length + ' شحنة)</span><b>' + fmt(feesDelivered) + ' جنيه</b></div>' +
+        '<div class="kv"><span>رجّع للشركة</span><b>' + fmtInt(returned.length) + ' شحنة</b></div>' +
+        (pending.length
+          ? '<p class="note">لسه معلّق <b>' + pending.length + ' شحنة</b> — افتح «شحناتي» وعلّم عليها.</p>'
+          : (list.length ? '<p class="note ok">✅ كل شحنات اليوم ده مخلصة.</p>' : '<p class="muted">مفيش شحنات في التاريخ ده.</p>'));
     });
   }
+
 
   /* ---------- شحنات اليوم: اختار التاريخ ودخّل الشحنات ---------- */
   var shipmentsDate = todayISO();
@@ -996,7 +1046,7 @@
       var delivered = list.filter(function (p) { return p.status === 'delivered'; }).length;
       var rejected = list.filter(function (p) { return p.status === 'rejected'; }).length;
       var remaining = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; }).length;
-      var codToCollect = 0; list.forEach(function (p) { if (p.status !== 'delivered' && p.status !== 'returned') codToCollect += num(p.cod_amount); });
+      var codToCollect = 0; list.forEach(function (p) { if (p.status !== 'delivered' && p.status !== 'returned') codToCollect += totalOf(p); });
       $('#ship-summary').innerHTML =
         '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة في اليوم ده</div></div>' +
         '<div class="stat green"><div class="num">' + fmtInt(delivered) + '</div><div class="lbl">اتسلم ✓</div></div>' +
@@ -1037,8 +1087,8 @@
         var reason = rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
         var isRejected = p.status === 'rejected';
         var head = '<li><div class="title">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
-          '<div class="meta">' + esc(p.district || '') + ' — ' + esc(p.address) + (p.landmark ? ' • 📍 ' + esc(p.landmark) : '') + '</div>' +
-          '<div>التحصيل: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه • قيمة الطرد: ' + fmtInt(p.parcel_value) + ' جنيه • مقابل التوصيل: ' + fmtInt(p.fee) + ' جنيه</div>';
+          '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + (p.landmark ? ' • 📍 ' + esc(p.landmark) : '') + '</div>' +
+          '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه • مقابل التوصيل: ' + fmtInt(p.fee) + ' جنيه</div>';
         if (isRejected) {
           return head +
             '<div>سبب الرفض: <b>' + esc(reason || '—') + '</b></div>' +
@@ -1142,7 +1192,7 @@
       if (status === 'rescheduled') p.delivery_date = addDaysISO(parcelDay(p), 1);
       p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
-    }).then(function () { renderPending(); renderDashboard(); });
+    }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
   }
   // رفض سريع من شاشة المعلّق — السبب إجباري (من الـ 5 أسباب + غير ذلك)
   function quickReject(parcelId, reasonKey, reasonCustom) {
@@ -1158,7 +1208,7 @@
       p.failure_reason = reasonKey; p.rejection_reason = reasonKey; p.rejection_custom = reasonCustom || '';
       p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
-    }).then(function () { renderPending(); renderDashboard(); });
+    }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
   }
   function returnToCompany(parcelId) {
     dbGet('parcels', parcelId).then(function (p) {
@@ -1172,7 +1222,7 @@
           event_at: new Date().toISOString(), synced_at: null
         });
       });
-    }).then(function () { renderPending(); renderDashboard(); });
+    }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
   }
 
   /* ============================================================
@@ -1189,9 +1239,9 @@
     }
     return '<li data-parcel-id="' + p.id + '" style="cursor:pointer">' +
       '<div class="title">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
-      '<div class="meta">' + esc(p.district || '') + ' — ' + esc(p.address) + (p.landmark ? ' • 📍 ' + esc(p.landmark) : '') + '</div>' +
+      '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + (p.landmark ? ' • 📍 ' + esc(p.landmark) : '') + '</div>' +
       '<div class="meta">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • #' + esc(p.awb) : '') + assignee + '</div>' +
-      '<div>التحصيل: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه • قيمة الطرد: ' + fmtInt(p.parcel_value) + ' جنيه</div>' +
+      '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>' +
       '</li>';
   }
 
@@ -1235,10 +1285,13 @@
         '<div class="kv"><span>التليفون</span><b>' + esc(p.recipient_phone || '—') + '</b></div>' +
         '<div class="kv"><span>العنوان</span><span>' + esc(p.address) + '</span></div>' +
         '<div class="kv"><span>العلامة المميزة</span><span>' + esc(p.landmark || '—') + '</span></div>' +
-        '<div class="kv"><span>المنطقة</span><span>' + esc(p.district || '—') + ' — ' + esc(p.governorate || '') + '</span></div>' +
+        '<div class="kv"><span>المركز</span><span>' + esc(p.district || '—') + '</span></div>' +
+        '<div class="kv"><span>القرية</span><span>' + esc(villageLabel(p) || '—') + '</span></div>' +
+        '<div class="kv"><span>تاريخ الاستلام من الشركة</span><span>' + niceDate(p.received_date || parcelDay(p)) + '</span></div>' +
+        '<div class="kv"><span>تاريخ التسليم للعميل</span><span>' + niceDate(parcelDay(p)) + '</span></div>' +
         '<div class="kv"><span>مع مين دلوقتي</span><span>' + assignee + '</span></div>' +
         '<div class="kv"><span>محاولات فاشلة</span><b>' + attempts + ' من 3</b></div>' +
-        '<div style="margin-top:10px">قيمة الطرد: <span class="big">' + fmtInt(p.parcel_value) + '</span> جنيه<br>المفروض تلم: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه<br>مقابل التوصيل: <span class="big">' + fmtInt(p.fee) + '</span> جنيه</div>' +
+        '<div style="margin-top:10px">إجمالي مبلغ الشحنة: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه<br>مقابل التوصيل: <span class="big">' + fmtInt(p.fee) + '</span> جنيه</div>' +
         '<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
         '<label for="pd-fee-edit" style="margin:0">غيّر مقابل التوصيل:</label>' +
         '<input type="number" id="pd-fee-edit" min="0" step="1" inputmode="numeric" value="' + num(p.fee) + '" style="max-width:120px">' +
@@ -1457,7 +1510,7 @@
           '<input type="checkbox" data-assign-id="' + p.id + '" ' + checked + ' style="width:28px;height:28px;min-height:28px">' +
           '<span><span class="title">' + esc(p.recipient_name) + '</span> ' + parcelStatusBadge(p) + '<br>' +
           '<span class="meta">' + esc(p.district || '') + ' — ' + esc(p.address) + '</span><br>' +
-          'التحصيل: <span class="big">' + fmtInt(p.cod_amount) + '</span> جنيه</span></label></li>';
+          'إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</span></label></li>';
       }).join('');
       $('#assign-empty').style.display = mine.length ? 'none' : '';
       $$('#assign-list input[type=checkbox]').forEach(function (cb) {
@@ -1484,81 +1537,40 @@
             ? 'انت أدمن وشايف الكل: ' + users.length + ' مستخدم. كل واحد بيشوف شغله وشغل اللي تحته بس.'
             : 'انت شايف ' + visible.length + ' من اللي تحتك — كل واحد بيشوف شغله وشغل اللي تحته بس.');
       }
-      // حسابات جديدة مستنية التفعيل (للأدمن بس)
+      // حسابات مستنية التفعيل: إسمها واسم المستخدم (واللي تحته لو اتحدد)،
+      // زرار "فعّل" يخلّيه نشط ويضيفه تحت المستخدم الحالي
       var pendingEl = $('#users-pending');
       if (pendingEl) {
-        if (isMainAdmin(currentUser)) {
-          var pending = users.filter(function (u) { return u.active === false; });
-          if (pending.length) {
-            var parentOpts = users.filter(function (u) { return u.active !== false; }).map(function (u) {
-              return '<option value="' + u.id + '"' + (u.id === currentUser.id ? ' selected' : '') + '>' + esc(u.display_name) + '</option>';
-            }).join('');
-            pendingEl.innerHTML = '<div class="card"><h3>⏳ حسابات جديدة مستنية التفعيل (' + pending.length + ')</h3>' +
-              '<p class="muted">دول عملوا حساب بنفسهم من برّه — فعّلهم وحط كل واحد تحت حد.</p>' +
-              pending.map(function (u) {
-                return '<div class="kv"><span>👤 ' + esc(u.display_name) + '</span>' +
-                  '<span><select data-activate-parent="' + u.id + '" style="min-height:44px;width:auto;display:inline-block">' + parentOpts + '</select> ' +
-                  '<button type="button" class="btn btn-green" data-activate-user="' + u.id + '" style="min-height:44px">فعّل</button></span></div>';
-              }).join('') + '</div>';
-            $$('#users-pending [data-activate-user]').forEach(function (btn) {
-              btn.addEventListener('click', function () {
-                var uid = btn.dataset.activateUser;
-                var sel = $('#users-pending [data-activate-parent="' + uid + '"]');
-                dbGet('users', uid).then(function (u) {
-                  if (!u) return;
-                  u.active = true;
-                  if (sel && sel.value) u.parent_id = sel.value;
-                  u.updated_at = new Date().toISOString();
-                  return saveRecord('users', u);
-                }).then(function () { renderUsers(); });
-              });
-            });
-          } else {
-            pendingEl.innerHTML = '';
-          }
+        var pending = users.filter(function (u) { return u.active === false; });
+        if (pending.length) {
+          var pendHtml = '<h3>⏳ حسابات مستنية التفعيل</h3>';
+          pending.forEach(function (u) {
+            var under = users.find(function (x) { return x.id === u.parent_id; });
+            pendHtml += '<div class="kv"><span>' + esc(u.display_name) + ' <small>(' + esc(u.username) + ')' + (under ? ' — تحت ' + esc(under.display_name) : '') + '</small></span>' +
+              '<button type="button" class="btn btn-green" data-activate-user="' + u.id + '" style="min-height:44px">فعّل</button></div>';
+          });
+          pendHtml += '<p class="muted">اللي يتعمل حساب من برّه بيستنى التفعيل هنا — فعّله وحطه تحت حد من شاشة «الناس المسجلة».</p>';
+          pendingEl.innerHTML = pendHtml;
         } else {
           pendingEl.innerHTML = '';
         }
       }
-      var byParent = {};
-      visible.forEach(function (u) {
-        var k = u.parent_id || 'root';
-        // للي مش أدمن: الشجرة بتبدأ بيه هو (اللي فوقه مش ظاهر له أصلًا)
-        if (!isAdmin(currentUser) && u.id === currentUser.id) k = 'root';
-        (byParent[k] = byParent[k] || []).push(u);
-      });
-      function treeHtml(parentId, depth) {
-        var kids = byParent[parentId] || [];
-        if (!kids.length) return '';
-        return '<ul class="list' + (depth ? ' tree' : '') + '">' + kids.map(function (u) {
-          var me = u.id === currentUser.id ? ' (انت)' : '';
-          var badge = u.role === 'main_admin' ? ' • الأدمن الرئيسي' : (u.role === 'admin' ? ' • أدمن' : '');
-          // الترقية/التنزيل للأدمن الرئيسي بس — ومستحيل تنزيل الأدمن الرئيسي
-          var adminBtns = '';
-          if (isMainAdmin(currentUser) && u.id !== currentUser.id) {
-            if (u.role === 'courier') adminBtns = ' <button type="button" class="btn btn-secondary" data-promote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⭐ خليه أدمن</button>';
-            else if (u.role === 'admin') adminBtns = ' <button type="button" class="btn btn-secondary" data-demote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⬇️ شيل الأدمن</button>';
-          }
-          return '<li><div class="title">' + esc(u.display_name) + me + badge + '</div>' +
-            (adminBtns ? '<div style="margin:4px 0 8px">' + adminBtns + '</div>' : '') +
-            treeHtml(u.id, depth + 1) + '</li>';
-        }).join('') + '</ul>';
-      }
-      $('#users-tree').innerHTML = treeHtml('root', 0) || '<p class="empty-state">مفيش مستخدمين ظاهرين لك.</p>';
-      // أزرار الترقية/التنزيل (للأدمن الرئيسي بس — مربوطة هنا عشان الشجرة بتترسم من جديد كل مرة)
-      var treeEl = $('#users-tree');
-      if (treeEl && !treeEl.dataset.adminBound) {
-        treeEl.dataset.adminBound = '1';
-        treeEl.addEventListener('click', function (e) {
-          var pr = e.target.closest('[data-promote-user]');
-          var dm = e.target.closest('[data-demote-user]');
-          if (pr) promoteToAdmin(pr.dataset.promoteUser);
-          else if (dm) demoteAdmin(dm.dataset.demoteUser);
+      $$('#users-pending [data-activate-user]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          dbGet('users', btn.dataset.activateUser).then(function (u) {
+            if (!u) return;
+            u.active = true; u.parent_id = currentUser.id; u.updated_at = new Date().toISOString();
+            return saveRecord('users', u);
+          }).then(function () { renderUsers(); renderAdmin(); });
         });
-      }
-      var addBtn = $('#users-add-btn'); if (addBtn) addBtn.style.display = '';
+      });
+      $('#users-tree').innerHTML = userTreeHtml(users, visible) || '<p class="empty-state">مفيش مستخدمين ظاهرين لك.</p>';
+      bindAdminButtons($('#users-tree'));
+      var addBtn = $('#users-add-btn');
+      if (addBtn) addBtn.style.display = '';
     });
   }
+
   /* ---------- ترقية مستخدم لأدمن / تنزيل أدمن لمستخدم عادي ----------
      للأدمن الرئيسي بس. الأدمن المشارك بيشوف كل حاجة زي الأدمن الرئيسي
      (كل المستخدمين والطرود والتقارير) بس مشرف بس — مفيش توصيل مفروض
@@ -1597,6 +1609,285 @@
     if (!currentUser) return;
     var m = $('#user-msg'); if (m) { m.textContent = ''; m.className = 'form-msg'; }
     var s = $('#user-suggest'); if (s) s.textContent = '';
+  }
+
+  /* ---------- فورم إضافة شحنة: محافظة ← مركز ← قرية ---------- */
+  function fillSelect(el, items, placeholder) {
+    if (!el) return;
+    el.innerHTML = (placeholder ? '<option value="" disabled selected>' + placeholder + '</option>' : '') +
+      items.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('');
+  }
+  /* بحث القرى: بيصفّي قايمة القرى حسب اللي اتكتب (بنفس تطبيع العربي
+     بتاع اليوزرنيم: أ/إ/آ→ا، ة→ه، ى→ي، من غير تشكيل) — ولو مش عايز
+     تكتب، القايمة كلها موجودة وتقدر تقلّب فيها لحد ما تلاقيها.
+     "غير ذلك" بتفضل في الآخر على طول. */
+  function fillVillageOptions(selectEl, center, query) {
+    if (!selectEl) return;
+    var vs = MONUFIA_VILLAGES[center] || [];
+    var q = normalizeUsername(query || '');
+    var filtered = vs.filter(function (v) { return !q || normalizeUsername(v).indexOf(q) !== -1; });
+    selectEl.innerHTML = '<option value="" disabled selected>اختار القرية</option>' +
+      filtered.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') +
+      '<option value="other">غير ذلك</option>';
+  }
+  function initParcelForm() {
+    if (!currentUser) return;
+    var gov = $('#p-governorate'); if (gov) gov.value = 'المنوفية';
+    var centerSel = $('#p-center'), villageSel = $('#p-village');
+    fillSelect(centerSel, MONUFIA_CENTERS, 'اختار المركز');
+    if (centerSel && !centerSel.dataset.bound) {
+      centerSel.dataset.bound = '1';
+      centerSel.addEventListener('change', function () {
+        fillVillageOptions(villageSel, centerSel.value, ($('#p-village-search') || {}).value || '');
+        var w = $('#p-village-custom-wrap'); if (w) w.hidden = true;
+      });
+    }
+    var vsearch = $('#p-village-search');
+    if (vsearch && !vsearch.dataset.bound) {
+      vsearch.dataset.bound = '1';
+      vsearch.addEventListener('input', function () {
+        if (centerSel.value) fillVillageOptions(villageSel, centerSel.value, vsearch.value);
+      });
+    }
+    if (villageSel && !villageSel.dataset.bound) {
+      villageSel.dataset.bound = '1';
+      villageSel.addEventListener('change', function () {
+        var w = $('#p-village-custom-wrap');
+        if (w) w.hidden = villageSel.value !== 'other';
+      });
+    }
+    var rd = $('#p-received-date'); if (rd && !rd.value) rd.value = shipmentsDate || todayISO();
+    var dd = $('#p-delivery-date'); if (dd && !dd.value) dd.value = shipmentsDate || todayISO();
+  }
+
+  // تأجيل لتاريخ معين (من شحناتي): الحالة مؤجلة + التاريخ الجديد
+  function quickPostponeTo(parcelId, dateISO) {
+    dbGet('parcels', parcelId).then(function (p) {
+      if (!p) return;
+      var ev = {
+        id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'rescheduled',
+        failure_reason: '', rejection_reason: '', rejection_custom: '',
+        cod_collected: 0, note: 'اتأجلت لـ ' + dateISO, photo_data: '', lat: null, lng: null,
+        event_at: new Date().toISOString(), synced_at: null
+      };
+      p.status = 'rescheduled'; p.delivery_date = dateISO; p.updated_at = new Date().toISOString();
+      return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
+    }).then(function () { renderMyParcels(); renderDashboard(); });
+  }
+
+  /* ---------- شحناتي: قايمة كل شحناتي — رقم + اسم + تليفون + الحالة ----------
+     الرقم ترتيب التسجيل (1، 2، 3...). دوس على الحالة تختار: تم التسليم /
+     مؤجل (بتاريخ) / مرفوض (بسبب). اللي اتسلم بيتحسب في فلوس اليوم. */
+  /* في "شحناتي" الحالة اللي لسه ما اتحددتش بتتقال "معلقة" — مش "مستلم"
+     (الاسم القديم بتاع pending كان معناه "استلمها من الشركة"). */
+  function myParcelStatusBadge(p) {
+    if (p.status === 'pending' || p.status === 'assigned') return '<span class="badge st-pending">معلقة ⏳</span>';
+    return parcelStatusBadge(p);
+  }
+  var myParcelsAction = {}; // parcelId -> { mode, reason, custom }
+  function renderMyParcels() {
+    if (!currentUser) return;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
+      parcels.sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); });
+      var countEl = $('#my-parcels-count');
+      if (countEl) countEl.textContent = 'عندك ' + parcels.length + ' شحنة — دوس على الحالة عشان تعلّم عليها.';
+      var ul = $('#my-parcels-list');
+      ul.innerHTML = parcels.map(function (p, i) {
+        var n = i + 1;
+        var isDone = p.status === 'delivered' || p.status === 'returned';
+        var st = myParcelsAction[p.id] || {};
+        var head = '<li data-parcel-id="' + p.id + '">' +
+          '<div class="title">#' + n + ' — ' + esc(p.recipient_name) + ' ' + myParcelStatusBadge(p) + '</div>' +
+          '<div class="meta">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • رقم الشحنة: ' + esc(p.awb) : '') + '</div>' +
+          '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + '، ' + esc(p.governorate || 'المنوفية') + '</div>' +
+          '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه • مقابل التوصيل: ' + fmtInt(p.fee) + ' جنيه</div>';
+        if (p.status === 'rejected') {
+          head += '<div>سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b></div>';
+        }
+        if (isDone) return head + '</li>';
+        var box = '';
+        if (st.mode === 'postpone') {
+          box = '<div style="margin-top:10px"><label>اتأجلت لإمتى؟</label>' +
+            '<input type="date" data-postpone-date="' + p.id + '" value="' + addDaysISO(parcelDay(p), 1) + '">' +
+            '<button type="button" class="btn btn-orange btn-block" data-confirm-postpone="' + p.id + '">🕐 تأكيد التأجيل</button></div>';
+        } else if (st.mode === 'reject') {
+          var reasonBtns = (uiText.rejection_reasons || []).map(function (r) {
+            return '<button type="button" class="reason-btn" data-my-reason="' + p.id + ':' + esc(r.key) + '" aria-pressed="' + String(st.reason === r.key) + '"><span class="ico">' + esc(r.icon || '❌') + '</span>' + esc(r.label) + '</button>';
+          }).join('') +
+            '<button type="button" class="reason-btn other" data-my-reason="' + p.id + ':other" aria-pressed="' + String(st.reason === 'other') + '"><span class="ico">✏️</span>' + esc(uiText.rejection_other_label || 'غير ذلك') + '</button>';
+          box = '<div style="margin-top:10px"><p class="muted">سبب الرفض — اختار واحد (إجباري):</p>' +
+            '<div class="reason-grid">' + reasonBtns + '</div>' +
+            '<div' + (st.reason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
+            '<input type="text" data-my-custom="' + p.id + '" value="' + esc(st.custom || '') + '"></div>' +
+            '<p class="form-msg" data-my-reject-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
+            '<button type="button" class="btn btn-danger btn-block" data-confirm-my-reject="' + p.id + '">❌ تأكيد الرفض</button></div>';
+        }
+        return head +
+          '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+          '<button type="button" class="btn btn-green" data-my-delivered="' + p.id + '">✅ تم التسليم</button>' +
+          '<button type="button" class="btn btn-orange" data-my-postpone="' + p.id + '">🕐 مؤجل</button>' +
+          '<button type="button" class="btn btn-danger" data-my-reject="' + p.id + '">❌ مرفوض</button>' +
+          '<button type="button" class="btn btn-secondary" data-my-open="' + p.id + '">فتح الشحنة</button>' +
+          '</div>' + box + '</li>';
+      }).join('');
+      $('#my-parcels-empty').style.display = parcels.length ? 'none' : '';
+      $$('#my-parcels-list [data-my-delivered]').forEach(function (b) { b.addEventListener('click', function () { quickMark(b.dataset.myDelivered, 'delivered'); }); });
+      $$('#my-parcels-list [data-my-open]').forEach(function (b) { b.addEventListener('click', function () { currentParcelId = b.dataset.myOpen; showScreen('parcel-detail'); }); });
+      $$('#my-parcels-list [data-my-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myPostpone; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'postpone') ? '' : 'postpone' }; renderMyParcels(); }); });
+      $$('#my-parcels-list [data-my-reject]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myReject; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'reject') ? '' : 'reject' }; renderMyParcels(); }); });
+      $$('#my-parcels-list [data-confirm-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmPostpone; var inp = $('[data-postpone-date="' + id + '"]'); var dt = inp && inp.value; if (!dt) return; delete myParcelsAction[id]; quickPostponeTo(id, dt); }); });
+      $$('#my-parcels-list [data-my-reason]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.myReason.split(':'); var id = parts[0]; myParcelsAction[id] = myParcelsAction[id] || { mode: 'reject' }; myParcelsAction[id].reason = parts[1]; if (parts[1] !== 'other') myParcelsAction[id].custom = ''; renderMyParcels(); }); });
+      $$('#my-parcels-list [data-my-custom]').forEach(function (inp) { inp.addEventListener('input', function () { var id = inp.dataset.myCustom; myParcelsAction[id] = myParcelsAction[id] || {}; myParcelsAction[id].custom = inp.value; }); });
+      $$('#my-parcels-list [data-confirm-my-reject]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmMyReject; var st = myParcelsAction[id] || {}; var msg = $('[data-my-reject-msg="' + id + '"]'); if (!st.reason) { if (msg) { msg.textContent = 'اختار سبب الرفض الأول — إجباري.'; msg.className = 'form-msg err'; } return; } if (st.reason === 'other' && !(st.custom || '').trim()) { if (msg) { msg.textContent = 'اكتب سبب الرفض بنفسك.'; msg.className = 'form-msg err'; } return; } delete myParcelsAction[id]; quickReject(id, st.reason, (st.custom || '').trim()); }); });
+    });
+  }
+
+  /* ---------- حسابي: تحليل المبالغ المستلمة لليوم ----------
+     كان المفروض تسلّم كام شحنة بكام، وسلّمت كام بكام، واتأجل كام بكام،
+     واترفض كام بكام وأسباب الرفض — كلها من إجمالي مبلغ الشحنة. */
+  var accountDate = todayISO();
+  function renderAccount() {
+    if (!currentUser) return;
+    var d = $('#account-date');
+    if (d) { if (!d.value) d.value = accountDate; accountDate = d.value; }
+    var out = $('#account-output');
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2];
+      var mine = visibleParcels(currentUser, users, parcels);
+      var list = mine.filter(function (p) { return parcelDay(p) === accountDate; });
+      function sum(arr) { var s = 0; arr.forEach(function (p) { s += totalOf(p); }); return s; }
+      var delivered = list.filter(function (p) { return p.status === 'delivered'; });
+      var rescheduled = list.filter(function (p) { return p.status === 'rescheduled'; });
+      var rejected = list.filter(function (p) { return p.status === 'rejected'; });
+      var pending = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      var collected = 0;
+      events.forEach(function (e) {
+        if (e.status === 'delivered' && (e.event_at || '').slice(0, 10) === accountDate &&
+            mine.some(function (p) { return p.id === e.parcel_id; })) collected += num(e.cod_collected);
+      });
+      var byReason = {};
+      rejected.forEach(function (p) { var k = p.rejection_reason || p.failure_reason || 'other'; byReason[k] = (byReason[k] || 0) + 1; });
+      var label = niceDate(accountDate);
+      out.innerHTML =
+        '<h3>تحليل يوم ' + label + '</h3>' +
+        '<div class="stat-grid">' +
+        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة كان المفروض تتسلم</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(sum(list)) + '</div><div class="lbl">جنيه إجمالي المبالغ</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلمت ✓</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(sum(delivered)) + '</div><div class="lbl">جنيه من اللي اتسلم</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجلت</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(sum(rescheduled)) + '</div><div class="lbl">جنيه مؤجلة</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">اترفضت ✗</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(sum(rejected)) + '</div><div class="lbl">جنيه مرفوضة</div></div>' +
+        '</div>' +
+        '<div class="kv"><span>المفروض تستلم النهاردة</span><b>' + fmt(sum(list)) + ' جنيه</b></div>' +
+        '<div class="kv"><span>اتحصّل فعلًا من العملاء</span><b>' + fmt(collected) + ' جنيه</b></div>' +
+        '<div class="kv"><span>لسه معلّقة (لا مؤجلة ولا مرفوضة)</span><b>' + fmtInt(pending.length) + ' شحنة • ' + fmt(sum(pending)) + ' جنيه</b></div>' +
+        '<h3>أسباب الرفض</h3>' +
+        (Object.keys(byReason).length
+          ? Object.keys(byReason).map(function (k) { return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' شحنة</b></div>'; }).join('')
+          : '<p class="muted">مفيش مرفوضات في اليوم ده.</p>');
+    });
+  }
+
+  /* ---------- شجرة المستخدمين (مشتركة بين شاشة المستخدمين وتاب admin) ---------- */
+  function userTreeHtml(users, visible) {
+    var byParent = {};
+    visible.forEach(function (u) {
+      var k = u.parent_id || 'root';
+      if (!isAdmin(currentUser) && u.id === currentUser.id) k = 'root';
+      (byParent[k] = byParent[k] || []).push(u);
+    });
+    function treeHtml(parentId, depth) {
+      var kids = byParent[parentId] || [];
+      if (!kids.length) return '';
+      return '<ul class="list' + (depth ? ' tree' : '') + '">' + kids.map(function (u) {
+        var me = u.id === currentUser.id ? ' (انت)' : '';
+        var badge = u.role === 'main_admin' ? ' • الأدمن الرئيسي' : (u.role === 'admin' ? ' • أدمن' : '');
+        var adminBtns = '';
+        if (isMainAdmin(currentUser) && u.id !== currentUser.id) {
+          if (u.role === 'courier') adminBtns = ' <button type="button" class="btn btn-secondary" data-promote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⭐ خليه أدمن</button>';
+          else if (u.role === 'admin') adminBtns = ' <button type="button" class="btn btn-secondary" data-demote-user="' + u.id + '" style="min-height:40px;padding:4px 10px">⬇️ شيل الأدمن</button>';
+        }
+        return '<li><div class="title">' + esc(u.display_name) + me + badge + '</div>' +
+          (adminBtns ? '<div style="margin:4px 0 8px">' + adminBtns + '</div>' : '') +
+          treeHtml(u.id, depth + 1) + '</li>';
+      }).join('') + '</ul>';
+    }
+    return treeHtml('root', 0);
+  }
+  function bindAdminButtons(container) {
+    if (!container || container.dataset.adminBound) return;
+    container.dataset.adminBound = '1';
+    container.addEventListener('click', function (e) {
+      var pr = e.target.closest('[data-promote-user]');
+      var dm = e.target.closest('[data-demote-user]');
+      if (pr) promoteToAdmin(pr.dataset.promoteUser);
+      else if (dm) demoteAdmin(dm.dataset.demoteUser);
+    });
+  }
+
+  /* ---------- تحليل كل مندوب (اليوم) ---------- */
+  function perUserStats(userId, parcels, dateISO) {
+    var mine = parcels.filter(function (p) { return p.assigned_to === userId || p.created_by === userId || p.handed_to === userId; });
+    var day = mine.filter(function (p) { return !dateISO || parcelDay(p) === dateISO; });
+    function sum(arr) { var s = 0; arr.forEach(function (p) { s += totalOf(p); }); return s; }
+    function f(st) { return day.filter(function (p) { return p.status === st; }); }
+    var pend = day.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+    return {
+      total: mine.length,
+      delivered: f('delivered').length, deliveredAmt: sum(f('delivered')),
+      pending: pend.length, pendingAmt: sum(pend),
+      rejected: f('rejected').length, rejectedAmt: sum(f('rejected')),
+      rescheduled: f('rescheduled').length
+    };
+  }
+
+  /* ---------- admin: المستخدمين + تحليل كل مندوب ----------
+     ليه الأدمن ممكن ميشوفش حد تحته؟ لأن مفيش حد مسجّل تحته أصلًا:
+     الحسابات الجديدة بتتعمل parent_id = null ومستنية التفعيل،
+     وبتظهر هنا في "حسابات مستنية التفعيل" — والأدمن بيفعّلها
+     وبيحط كل واحد تحت حد. الشجرة بتعرض كل المستخدمين الظاهرين
+     للأدمن (visibleUserIds = الكل). */
+  function renderAdmin() {
+    if (!currentUser || !isAdmin(currentUser)) return;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
+      var users = all[0], parcels = all[1];
+      var ids = visibleUserIds(currentUser, users);
+      var visible = users.filter(function (u) { return ids.indexOf(u.id) !== -1; });
+      var pendEl = $('#admin-pending');
+      if (pendEl) {
+        var pending = users.filter(function (u) { return u.active === false; });
+        pendEl.innerHTML = pending.length
+          ? '<div class="card"><h3>⏳ حسابات مستنية التفعيل (' + pending.length + ')</h3>' +
+            pending.map(function (u) {
+              return '<div class="kv"><span>👤 ' + esc(u.display_name) + '</span><button type="button" class="btn btn-green" data-admin-activate="' + u.id + '" style="min-height:44px">فعّل</button></div>';
+            }).join('') +
+            '<p class="muted">اللي يعمل حساب من برّه بيستنى التفعيل هنا.</p></div>'
+          : '';
+        $$('#admin-pending [data-admin-activate]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            dbGet('users', btn.dataset.adminActivate).then(function (u) {
+              if (!u) return;
+              u.active = true; u.parent_id = currentUser.id; u.updated_at = new Date().toISOString();
+              return saveRecord('users', u);
+            }).then(function () { renderAdmin(); });
+          });
+        });
+      }
+      var treeEl = $('#admin-users-tree');
+      if (treeEl) treeEl.innerHTML = userTreeHtml(users, visible) || '<p class="empty-state">مفيش مستخدمين غيرك لسه — اللي يعمل حساب من برّه هيظهر هنا مستني التفعيل.</p>';
+      bindAdminButtons(treeEl);
+      var perEl = $('#admin-per-user');
+      if (perEl) {
+        var today = todayISO();
+        perEl.innerHTML = visible.filter(function (u) { return u.id !== currentUser.id; }).map(function (u) {
+          var s = perUserStats(u.id, parcels, today);
+          return '<div class="kv"><span>👤 ' + esc(u.display_name) + '<br><small>إجمالي شحناته: ' + s.total + ' • مسلّم: ' + s.delivered + ' • معلّق: ' + s.pending + ' • مرفوض: ' + s.rejected + ' • مؤجل: ' + s.rescheduled + '</small></span><b>' + fmt(s.deliveredAmt) + ' جنيه اتسلّم</b></div>';
+        }).join('') || '<p class="muted">مفيش مناديب تحتك لسه.</p>';
+      }
+    });
   }
 
   /* ============================================================
@@ -1855,7 +2146,7 @@
         var received = visible.filter(function (p) { return parcelDay(p) === dateISO; });
         // المفروض تستلم اليوم: إجمالي تحصيل شحنات اليوم (من غير اللي رجع للشركة)
         var toCollectDay = 0;
-        received.forEach(function (p) { if (p.status !== 'returned') toCollectDay += num(p.cod_amount); });
+        received.forEach(function (p) { if (p.status !== 'returned') toCollectDay += totalOf(p); });
         var label = niceDate(dateISO);
         var html = '<div class="card"><h3>تقرير يومي — ' + label + '</h3>' +
           '<div class="stat-grid">' +
@@ -2055,11 +2346,11 @@
           var who = '';
           if (p.assigned_to) { var u = null; users.forEach(function (x) { if (x.id === p.assigned_to) u = x; }); if (u) who = ' • مع: ' + esc(u.display_name); }
           var fate = p.status === 'returned' ? '✅ رجعت للشركة' : '⏳ لسه معلّقة — ما رجعتش للشركة';
-          return '<div class="kv"><span>📦 ' + esc(p.recipient_name) + ' — ' + esc(p.district || '') + who + '<br><small>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + ' • ' + niceDate(parcelDay(p)) + '<br>المصير: ' + fate + '</small></span><b>' + fmtInt(p.cod_amount) + ' جنيه</b></div>';
+          return '<div class="kv"><span>📦 ' + esc(p.recipient_name) + ' — ' + esc(p.district || '') + who + '<br><small>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + ' • ' + niceDate(parcelDay(p)) + '<br>المصير: ' + fate + '</small></span><b>' + fmtInt(totalOf(p)) + ' جنيه</b></div>';
         }).join('') || '<p class="muted">مفيش مرفوضات.</p>') +
         '</div>';
       lastReportText = 'تقرير المرفوضات ' + monthName + ' — ' + rejected.length + ' طرد (لسه معلّقة: ' + stillPending + '، رجعت للشركة: ' + returnedBack + ')\n' + rejected.map(function (p) { return p.recipient_name + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom) + ' — ' + (p.status === 'returned' ? 'رجعت للشركة' : 'لسه معلّقة'); }).join('\n');
-      lastReportRows = rejected.map(function (p) { return ['تقرير المرفوضات', monthName, p.recipient_name, rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom), p.status === 'returned' ? 'رجعت للشركة' : 'لسه معلّقة', p.cod_amount]; });
+      lastReportRows = rejected.map(function (p) { return ['تقرير المرفوضات', monthName, p.recipient_name, rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom), p.status === 'returned' ? 'رجعت للشركة' : 'لسه معلّقة', totalOf(p)]; });
       if (token !== reportRunToken) return;
       $('#report-output').innerHTML = html;
       $('#report-per-courier').innerHTML = '<p class="muted">تقرير المرفوضات بس — شوف التقرير اليومي أو الشهري لحساب المناديب.</p>';
@@ -2079,7 +2370,7 @@
         var evs = events.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO; });
         var delivered = evs.filter(function (e) { return e.status === 'delivered'; });
         var received = visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; });
-        var toCollect = 0; received.forEach(function (p) { toCollect += num(p.cod_amount); });
+        var toCollect = 0; received.forEach(function (p) { toCollect += totalOf(p); });
         var collected = 0; delivered.forEach(function (e) { collected += num(e.cod_collected); });
         var gross = 0, feePer = 0;
         delivered.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); gross += p ? num(p.fee) : 0; });
@@ -2230,7 +2521,7 @@
       var parcels = all[0], events = all[1], expenses = all[2], fuel = all[3], trips = all[4];
       var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
       var lines = ['نوع,التاريخ,البيان,المبلغ,الحالة'];
-      parcels.forEach(function (p) { lines.push(['طرد', (p.created_at || '').slice(0, 10), p.recipient_name + ' - ' + p.district, p.cod_amount, STATUS_LABEL[p.status] || p.status].map(q).join(',')); });
+      parcels.forEach(function (p) { lines.push(['طرد', (p.created_at || '').slice(0, 10), p.recipient_name + ' - ' + p.district, totalOf(p), STATUS_LABEL[p.status] || p.status].map(q).join(',')); });
       events.forEach(function (e) { lines.push(['حدث', (e.event_at || '').slice(0, 10), e.status, e.cod_collected, ''].map(q).join(',')); });
       expenses.forEach(function (e) { lines.push(['مصروف', e.expense_date, CAT_LABEL[e.category] || e.category, e.amount, ''].map(q).join(',')); });
       fuel.forEach(function (f) { lines.push(['بنزين', (f.logged_at || '').slice(0, 10), f.litres + ' لتر', f.amount, ''].map(q).join(',')); });
@@ -2254,16 +2545,14 @@
       var withCoords = list.filter(function (p) { return p.lat != null && p.lng != null; });
       var ordered;
       if (withCoords.length >= 2) {
-        ordered = []; var cur = withCoords[0]; ordered.push(cur);
-        var rest = withCoords.slice(1);
-        while (rest.length) {
-          var best = null, bestD = Infinity, bestI = -1;
-          rest.forEach(function (p, i) { var d = haversineKm(cur, p); if (d < bestD) { bestD = d; best = p; bestI = i; } });
-          ordered.push(best); rest.splice(bestI, 1); cur = best;
-        }
-        ordered = ordered.concat(list.filter(function (p) { return p.lat == null || p.lng == null; }));
+        ordered = nearestNeighborChain(withCoords)
+          .concat(list.filter(function (p) { return p.lat == null || p.lng == null; }));
       } else {
-        ordered = list.slice().sort(function (a, b) { return String(a.district || '').localeCompare(String(b.district || ''), 'ar'); });
+        ordered = list.slice().sort(function (a, b) {
+          var d = String(a.district || '').localeCompare(String(b.district || ''), 'ar');
+          if (d) return d;
+          return String(villageLabel(a)).localeCompare(String(villageLabel(b)), 'ar');
+        });
       }
       // احفظ الترتيب كوقت إنشاء معدل (عشان القايمة تعرضه بالترتيب ده)
       var chain = Promise.resolve();
@@ -2294,6 +2583,226 @@
         '&travelmode=driving';
       window.open(url, '_blank');
     });
+  }
+
+  /* ---------- رتّب لي رحلتي: التطبيق يرتّب + رتّب لنفسك ----------
+     شحنات النهاردة اللي لسه مخلصتش بس. الترتيب التلقائي من مكانك:
+     نفس القرية الأول، بعدين نفس المركز، بعدين المراكز التانية — ولو
+     فيه إحداثيات، أقرب جار جوّه كل مجموعة. الاتجاه: من الأقرب للأبعد
+     أو العكس. "رتّب لنفسك": دوس على الشحنة تاخد رقم، ودوس تاني تلغيه. */
+
+  /* أقرب جار: سلسلة من أقرب نقطة للتانية، بتبدأ من أول واحدة */
+  function nearestNeighborChain(list) {
+    if (list.length < 2) return list.slice();
+    var ordered = [list[0]], rest = list.slice(1), cur = list[0];
+    while (rest.length) {
+      var best = null, bestD = Infinity, bestI = -1;
+      rest.forEach(function (p, i) { var d = haversineKm(cur, p); if (d < bestD) { bestD = d; best = p; bestI = i; } });
+      ordered.push(best); rest.splice(bestI, 1); cur = best;
+    }
+    return ordered;
+  }
+  /* قرب الشحنة من مكانك: 0 نفس القرية، 1 نفس المركز، 2 مركز تاني */
+  function tripTier(p, center, village) {
+    if (p.district === center && villageLabel(p) === village) return 0;
+    if (p.district === center) return 1;
+    return 2;
+  }
+  function orderByProximity(list, center, village) {
+    var tiers = [[], [], []];
+    list.forEach(function (p) { tiers[tripTier(p, center, village)].push(p); });
+    var ordered = [];
+    tiers.forEach(function (group) {
+      var withCoords = group.filter(function (p) { return p.lat != null && p.lng != null; });
+      if (withCoords.length >= 2) {
+        ordered = ordered.concat(nearestNeighborChain(withCoords))
+          .concat(group.filter(function (p) { return p.lat == null || p.lng == null; }));
+      } else {
+        ordered = ordered.concat(group);
+      }
+    });
+    return ordered;
+  }
+  /* مكان البداية للرحلة: القرية والمركز اللي اختارهم، أو "موقعي الحالي" */
+  function tripOriginText() {
+    var center = ($('#trip-center') || {}).value || '';
+    var village = ($('#trip-village') || {}).value || '';
+    if (center && village) {
+      var v = village === 'other' ? ((($('#trip-village-custom') || {}).value || '').trim()) : village;
+      if (v) return v + '، ' + center + '، المنوفية';
+    }
+    return 'موقعي الحالي';
+  }
+  /* رابط جوجل مابس بالدور: من مكان البداية → الشحنات بالترتيب (أول 10) */
+  function buildMapsUrl(ordered, originText) {
+    var stops = ordered.slice(0, 10);
+    var dest = stops[stops.length - 1];
+    var destQ = dest.address + ' ' + villageLabel(dest) + ' ' + (dest.district || '') + '، المنوفية';
+    var waypoints = stops.slice(0, -1).map(function (p) { return p.address + ' ' + villageLabel(p) + ' ' + (p.district || '') + '، المنوفية'; }).join('|');
+    return 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(originText) +
+      '&destination=' + encodeURIComponent(destQ) +
+      (waypoints ? '&waypoints=' + encodeURIComponent(waypoints) : '') + '&travelmode=driving';
+  }
+  function tripStepsHtml(ordered) {
+    return '<ol class="trip-list">' + ordered.map(function (p) {
+      return '<li><b>' + esc(p.recipient_name) + '</b> — ' + esc(villageLabel(p)) + '، ' + esc(p.district || '') +
+        '<br><small>' + esc(p.address) + (p.recipient_phone ? ' • 📞 ' + esc(p.recipient_phone) : '') + '</small></li>';
+    }).join('') + '</ol>';
+  }
+
+  var tripDirection = 'near'; // 'near' = من الأقرب للأبعد، 'far' = من الأبعد للأقرب
+  /* التطبيق يرتّب: من مكانك، بالاتجاه اللي اختاره */
+  function arrangeMyTrip() {
+    var msg = $('#trip-msg'), out = $('#my-trip-output'), link = $('#my-trip-maps-link');
+    var center = ($('#trip-center') || {}).value || '';
+    var village = ($('#trip-village') || {}).value || '';
+    var villageCustom = '';
+    if (village === 'other') villageCustom = ($('#trip-village-custom') || {}).value.trim();
+    if (!center || !village || (village === 'other' && !villageCustom)) {
+      if (msg) { msg.textContent = 'اختار المركز والقرية الأول.'; msg.className = 'form-msg err'; }
+      return;
+    }
+    var startVillage = village === 'other' ? villageCustom : village;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var mine = visibleParcels(currentUser, all[0], all[1]);
+      var today = todayISO();
+      var list = mine.filter(function (p) { return (p.status === 'pending' || p.status === 'assigned') && parcelDay(p) === today; });
+      if (!list.length) {
+        if (msg) { msg.textContent = ''; msg.className = 'form-msg'; }
+        out.innerHTML = '<p class="muted">مفيش شحنات جاهزة للترتيب النهاردة.</p>';
+        if (link) link.hidden = true;
+        return;
+      }
+      var ordered = orderByProximity(list, center, startVillage);
+      if (tripDirection === 'far') ordered = ordered.slice().reverse();
+      var chain = Promise.resolve();
+      ordered.forEach(function (p, i) {
+        chain = chain.then(function () { var copy = Object.assign({}, p); copy._route_order = i; return dbPut('parcels', copy); });
+      });
+      return chain.then(function () {
+        var dirLabel = tripDirection === 'far' ? 'من الأبعد للأقرب' : 'من الأقرب للأبعد';
+        if (msg) { msg.textContent = '✅ اترتّبت ' + ordered.length + ' شحنة (' + dirLabel + ') — من ' + startVillage + '، ' + center + '.'; msg.className = 'form-msg ok'; }
+        out.innerHTML = '<h3>رحلة النهاردة — ' + dirLabel + '</h3>' + tripStepsHtml(ordered);
+        if (ordered.length > 10) out.innerHTML += '<p class="muted">اللينك فيه أول 10 شحنات بس (حد جوجل مابس).</p>';
+        if (link) { link.href = buildMapsUrl(ordered, startVillage + '، ' + center + '، المنوفية'); link.hidden = false; }
+        renderMyParcels();
+      });
+    });
+  }
+
+  /* رتّب لنفسك: دوس على الشحنة تاخد رقم، ودوس تاني تلغي رقمها */
+  var manualOrder = []; // parcel ids بالترتيب اللي دوس عليه
+  function renderManualTrip() {
+    var ul = $('#manual-trip-list');
+    if (!ul) return;
+    Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var mine = visibleParcels(currentUser, all[0], all[1]);
+      var today = todayISO();
+      var list = mine.filter(function (p) { return (p.status === 'pending' || p.status === 'assigned') && parcelDay(p) === today; });
+      manualOrder = manualOrder.filter(function (id) { return list.some(function (p) { return p.id === id; }); });
+      var empty = $('#manual-trip-empty');
+      if (empty) empty.style.display = list.length ? 'none' : '';
+      ul.innerHTML = list.map(function (p) {
+        var idx = manualOrder.indexOf(p.id);
+        var num = idx === -1 ? '' : '<span class="badge st-delivered">' + (idx + 1) + '</span> ';
+        return '<li data-manual-parcel="' + p.id + '" style="cursor:pointer">' +
+          '<div class="title">' + num + esc(p.recipient_name) + '</div>' +
+          '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + '</div>' +
+          '<div class="meta">' + esc(p.address) + '</div></li>';
+      }).join('');
+      $$('#manual-trip-list [data-manual-parcel]').forEach(function (li) {
+        li.addEventListener('click', function () {
+          var id = li.dataset.manualParcel;
+          var i = manualOrder.indexOf(id);
+          if (i === -1) manualOrder.push(id); else manualOrder.splice(i, 1);
+          renderManualTrip();
+        });
+      });
+    });
+  }
+  function saveManualTrip() {
+    var msg = $('#manual-trip-msg'), out = $('#manual-trip-output'), link = $('#manual-trip-maps-link');
+    if (!manualOrder.length) {
+      if (msg) { msg.textContent = 'دوس على شحنة الأول عشان تترقّم.'; msg.className = 'form-msg err'; }
+      return;
+    }
+    dbGetAll('parcels').then(function (parcels) {
+      var byId = {};
+      parcels.forEach(function (p) { byId[p.id] = p; });
+      var ordered = manualOrder.map(function (id) { return byId[id]; }).filter(Boolean);
+      var chain = Promise.resolve();
+      ordered.forEach(function (p, i) {
+        chain = chain.then(function () { var copy = Object.assign({}, p); copy._route_order = i; return dbPut('parcels', copy); });
+      });
+      return chain.then(function () {
+        if (msg) { msg.textContent = '✅ الترتيب اتحفظ: ' + ordered.length + ' شحنة.'; msg.className = 'form-msg ok'; }
+        out.innerHTML = '<h3>رحلتك بالترتيب اللي اخترته</h3>' + tripStepsHtml(ordered);
+        if (ordered.length > 10) out.innerHTML += '<p class="muted">اللينك فيه أول 10 شحنات بس (حد جوجل مابس).</p>';
+        if (link) { link.href = buildMapsUrl(ordered, tripOriginText()); link.hidden = false; }
+        renderMyParcels();
+      });
+    });
+  }
+  function clearManualTrip() {
+    manualOrder = [];
+    var out = $('#manual-trip-output'), link = $('#manual-trip-maps-link'), msg = $('#manual-trip-msg');
+    if (out) out.innerHTML = '';
+    if (link) link.hidden = true;
+    if (msg) { msg.textContent = ''; msg.className = 'form-msg'; }
+    renderManualTrip();
+  }
+
+  /* صندوق الرحلة في "شحناتي": مكان البداية + بحث القرى + الاتجاه + الزرارين */
+  function initTripBox() {
+    if (!currentUser) return;
+    var gov = $('#trip-governorate'); if (gov) gov.value = 'المنوفية';
+    var centerSel = $('#trip-center'), villageSel = $('#trip-village');
+    fillSelect(centerSel, MONUFIA_CENTERS, 'اختار المركز');
+    if (centerSel && !centerSel.dataset.bound) {
+      centerSel.dataset.bound = '1';
+      centerSel.addEventListener('change', function () {
+        fillVillageOptions(villageSel, centerSel.value, ($('#trip-village-search') || {}).value || '');
+        var w = $('#trip-village-custom-wrap'); if (w) w.hidden = true;
+      });
+    }
+    var vsearch = $('#trip-village-search');
+    if (vsearch && !vsearch.dataset.bound) {
+      vsearch.dataset.bound = '1';
+      vsearch.addEventListener('input', function () {
+        if (centerSel.value) fillVillageOptions(villageSel, centerSel.value, vsearch.value);
+      });
+    }
+    if (villageSel && !villageSel.dataset.bound) {
+      villageSel.dataset.bound = '1';
+      villageSel.addEventListener('change', function () {
+        var w = $('#trip-village-custom-wrap');
+        if (w) w.hidden = villageSel.value !== 'other';
+      });
+    }
+    var nearBtn = $('#trip-dir-near'), farBtn = $('#trip-dir-far');
+    function setDir(d) {
+      tripDirection = d;
+      if (nearBtn) nearBtn.setAttribute('aria-pressed', String(d === 'near'));
+      if (farBtn) farBtn.setAttribute('aria-pressed', String(d === 'far'));
+    }
+    if (nearBtn && !nearBtn.dataset.bound) { nearBtn.dataset.bound = '1'; nearBtn.addEventListener('click', function () { setDir('near'); }); }
+    if (farBtn && !farBtn.dataset.bound) { farBtn.dataset.bound = '1'; farBtn.addEventListener('click', function () { setDir('far'); }); }
+    var btn = $('#my-trip-btn');
+    if (btn && !btn.dataset.bound) { btn.dataset.bound = '1'; btn.addEventListener('click', arrangeMyTrip); }
+    var toggle = $('#manual-trip-toggle');
+    if (toggle && !toggle.dataset.bound) {
+      toggle.dataset.bound = '1';
+      toggle.addEventListener('click', function () {
+        var area = $('#manual-trip-area');
+        if (!area) return;
+        area.hidden = !area.hidden;
+        if (!area.hidden) renderManualTrip();
+      });
+    }
+    var saveBtn = $('#manual-trip-save');
+    if (saveBtn && !saveBtn.dataset.bound) { saveBtn.dataset.bound = '1'; saveBtn.addEventListener('click', saveManualTrip); }
+    var clearBtn = $('#manual-trip-clear');
+    if (clearBtn && !clearBtn.dataset.bound) { clearBtn.dataset.bound = '1'; clearBtn.addEventListener('click', clearManualTrip); }
   }
 
   /* ============================================================
@@ -2336,12 +2845,22 @@
       });
     });
 
-    // إضافة طرد
+    // إضافة شحنة: محافظة ← مركز ← قرية ← عنوان ← مستلم ← مبلغ
     $('#parcel-form').addEventListener('submit', function (e) {
       e.preventDefault();
       var msg = $('#parcel-msg');
       var name = $('#p-name').value.trim(), address = $('#p-address').value.trim();
+      var total = num($('#p-total').value, null);
       if (!name || !address) { msg.textContent = 'اسم المستلم والعنوان إجباري.'; msg.className = 'form-msg err'; return; }
+      if (total == null || total < 0) { msg.textContent = 'اكتب إجمالي مبلغ الشحنة.'; msg.className = 'form-msg err'; return; }
+      var center = $('#p-center').value, village = $('#p-village').value;
+      var villageCustom = '';
+      if (village === 'other') {
+        villageCustom = $('#p-village-custom').value.trim();
+        if (!villageCustom) { msg.textContent = 'اكتب اسم القرية بنفسك.'; msg.className = 'form-msg err'; return; }
+      }
+      var receivedDate = $('#p-received-date').value || todayISO();
+      var deliveryDate = $('#p-delivery-date').value || receivedDate;
       getVehicleSettings(currentUser.id).then(function (v) {
         var parcel = {
           id: uid(),
@@ -2350,23 +2869,24 @@
           recipient_phone: normalizePhone($('#p-phone').value),
           address: address,
           landmark: $('#p-landmark').value.trim(),
-          district: $('#p-district').value.trim(),
-          governorate: $('#p-governorate').value.trim(),
+          district: center,
+          governorate: 'المنوفية',
+          village: village, village_custom: villageCustom,
           lat: $('#p-lat').value ? num($('#p-lat').value) : null,
           lng: $('#p-lng').value ? num($('#p-lng').value) : null,
-          parcel_value: num($('#p-value').value),
-          cod_amount: num($('#p-cod').value),
+          parcel_value: total, cod_amount: total, total_amount: total,
           fee: $('#p-fee').value ? num($('#p-fee').value) : num(v.fee_per_parcel),
           status: 'pending', failure_reason: '', rejection_reason: '', rejection_custom: '',
-          delivery_date: $('#p-date').value || shipmentsDate || todayISO(),
+          received_date: receivedDate,
+          delivery_date: deliveryDate,
           assigned_to: null, handed_to: null,
           created_by: currentUser.id,
           created_at: new Date().toISOString(), updated_at: new Date().toISOString()
         };
         return saveRecord('parcels', parcel).then(function () {
-          msg.textContent = '✅ الطرد اتسجل.'; msg.className = 'form-msg ok';
+          msg.textContent = '✅ الشحنة اتسجلت.'; msg.className = 'form-msg ok';
           e.target.reset();
-          setTimeout(function () { showScreen('parcels'); }, 600);
+          setTimeout(function () { showScreen('my-parcels'); }, 600);
         });
       });
     });
@@ -2386,6 +2906,7 @@
 
     // شحنات اليوم: تغيير التاريخ + ترتيب + مابس
     $('#ship-date').addEventListener('change', function () { shipmentsDate = $('#ship-date').value || todayISO(); renderShipments(); });
+    var ad = $('#account-date'); if (ad) ad.addEventListener('change', function () { accountDate = ad.value || todayISO(); renderAccount(); });
     $('#ship-order-btn').addEventListener('click', orderRoute);
     $('#ship-maps-btn').addEventListener('click', openAllInMaps);
 

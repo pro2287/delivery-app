@@ -95,19 +95,23 @@ create table if not exists parcels (
   recipient_phone text,
   address text not null,
   landmark text,
-  district text,
+  district text,                         -- المركز (المنوفية)
   governorate text,
+  village text,                          -- القرية (أو 'other' لو كتبها يدوي)
+  village_custom text,                   -- اسم القرية المكتوب يدوي مع "غير ذلك"
   lat numeric,
   lng numeric,
   parcel_value numeric not null default 0,
   cod_amount numeric not null default 0,
+  total_amount numeric not null default 0, -- إجمالي مبلغ الشحنة (اللي المفروض يستلمه من العميل)
   fee numeric not null default 0,
   status text not null default 'pending'
     check (status in ('pending','assigned','delivered','failed','rejected','rescheduled','returned','handed')),
   failure_reason text,
   rejection_reason text,               -- مفتاح سبب الرفض (من الخمسة أو 'other')
   rejection_custom text,                -- السبب اليدوي مع "غير ذلك"
-  delivery_date date,                   -- تاريخ الشحنة (شحنات اليوم)
+  delivery_date date,                   -- تاريخ التسليم للعميل
+  received_date date,                   -- تاريخ الاستلام من الشركة
   assigned_to uuid references users(id) on delete set null,
   handed_to uuid references users(id) on delete set null,
   created_by uuid references users(id) on delete set null,
@@ -286,3 +290,10 @@ create index if not exists idx_events_user        on delivery_events(user_id);
 create index if not exists idx_expenses_user      on expenses(user_id);
 create index if not exists idx_fuel_user          on fuel_logs(user_id);
 create index if not exists idx_trips_user         on trips(user_id);
+
+--- ---------- ترحيل جولة التعديلات 2 (المنوفية + إجمالي المبلغ) ----------
+--- للي عنده قاعدة بيانات جاهزة من قبل: الأعمدة الجديدة بتتضاف من غير ما تمسح حاجة.
+alter table parcels add column if not exists village text;
+alter table parcels add column if not exists village_custom text;
+alter table parcels add column if not exists total_amount numeric not null default 0;
+alter table parcels add column if not exists received_date date;
