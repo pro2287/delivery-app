@@ -225,9 +225,8 @@
     record.updated_at = new Date().toISOString();
     return dbPut(store, record).then(function (r) { enqueueOutbox(store, r); return r; });
   }
-  // مسح سجل محلي + طابور أمر مسح للسحابة (عشان المسح يوصل Supabase
-  // وميرجعش السجل تاني — مفيش سحب من السحابة أصلًا، بس المسح
-  // بيتزامن زي أي تغيير تاني).
+  // مسح سجل محلي + طابور أمر مسح للسحابة (عشان المسح يوصل Supabase؛
+  // والسحب بعد كده بيمسحه من باقي الأجهزة بالمقارنة).
   function deleteRecord(store, id) {
     return dbDelete(store, id).then(function () { return enqueueOutbox(store, { id: id }, 'delete'); });
   }
@@ -657,7 +656,7 @@
       function nameList(arr) {
         if (!arr.length) return '—';
         var ns = names(arr);
-        return esc(ns.slice(0, 100).join('، ')) + (ns.length > 100 ? '… (+' + (ns.length - 100) + ' تانيين)' : '');
+        return esc(ns.join('، '));
       }
       var html = '<div class="card"><h3>📊 ' + esc(courierTitle(currentUser)) + ' — ' + esc(label) + '</h3>' +
         '<div class="stat-grid">' +
@@ -729,13 +728,16 @@
       if (msg) { msg.textContent = 'المتصفح منع فتح نافذة الطباعة — فعّل النوافذ المنبثقة وحاول تاني.'; msg.className = 'form-msg err'; }
     }
   }
-  function downloadReportImage() {
-    var msg = $('#report2-dl-msg');
-    if (!lastReport2Rows || !lastReport2Rows.length) { if (msg) { msg.textContent = 'اعرض التقرير الأول.'; msg.className = 'form-msg err'; } return; }
+  // صورة التقرير متقسّمة صفحات (جولة 9، بند 65): كل صورة ~30 شحنة
+  // عشان الكلام يفضل مقروء لما تتبعت على واتساب، وكل صفحة فيها
+  // عنوان التقرير والفترة ورقم الصفحة. التقرير الصغير (صفحة واحدة)
+  // بينزل صورة واحدة زي زمان بالظبط.
+  var REPORT_IMAGE_PAGE_ROWS = 30;
+  function drawReportImagePage(pageRows, pageNum, totalPages, totals) {
     var canvas = document.createElement('canvas');
     var ctx = null;
     try { ctx = canvas.getContext('2d'); } catch (e) { ctx = null; }
-    if (!ctx) { if (msg) { msg.textContent = 'تصدير الصورة مش مدعوم في المتصفح ده — جرّب من الموبايل.'; msg.className = 'form-msg err'; } return; }
+    if (!ctx) return null;
     var W = 1080, pad = 40, rowH = 48, titleH = 110, headH = 54;
     // الأعمدة من اليمين (RTL): رقم الشحنة | اسم العميل | التليفون | المبلغ | الحالة
     var cols = [
@@ -751,17 +753,16 @@
       while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
       return t + '…';
     }
-    var rows = lastReport2Rows;
-    var total = 0, delAmt = 0;
-    rows.forEach(function (r) { total += r.amount; if (r.status.indexOf('تم التسليم') === 0) delAmt += r.amount; });
-    canvas.width = W; canvas.height = titleH + headH + rows.length * rowH + pad;
+    canvas.width = W; canvas.height = titleH + headH + pageRows.length * rowH + pad;
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, W, 10);
     ctx.fillStyle = '#111111'; ctx.direction = 'rtl';
     ctx.font = 'bold 40px Tahoma, Arial'; ctx.textAlign = 'right';
-    ctx.fillText(fitText((lastReport2Title || 'تقرير مندوب') + ' — ' + lastReport2Label, W - 2 * pad), W - pad, 64);
+    var title = (lastReport2Title || 'تقرير مندوب') + ' — ' + lastReport2Label;
+    if (totalPages > 1) title += ' — صفحة ' + pageNum + ' من ' + totalPages;
+    ctx.fillText(fitText(title, W - 2 * pad), W - pad, 64);
     ctx.font = '26px Tahoma, Arial';
-    ctx.fillText('عدد الشحنات: ' + rows.length + ' • إجمالي المبالغ: ' + fmt(total) + ' جنيه • اللي اتسلم: ' + fmt(delAmt) + ' جنيه', W - pad, 100);
+    ctx.fillText('عدد الشحنات: ' + totals.totalRows + ' • إجمالي المبالغ: ' + fmt(totals.total) + ' جنيه • اللي اتسلم: ' + fmt(totals.delAmt) + ' جنيه', W - pad, 100);
     var hy = titleH;
     ctx.fillStyle = '#0f766e'; ctx.fillRect(pad, hy, W - 2 * pad, headH);
     ctx.fillStyle = '#ffffff'; ctx.font = 'bold 26px Tahoma, Arial';
@@ -771,7 +772,7 @@
       ctx.fillText(heads[i], c.align === 'left' ? c.right - c.w + 8 : c.right - 8, hy + 36);
     });
     ctx.font = '24px Tahoma, Arial';
-    rows.forEach(function (r, i) {
+    pageRows.forEach(function (r, i) {
       var y = titleH + headH + i * rowH;
       ctx.fillStyle = (i % 2 === 0) ? '#ffffff' : '#f2f7f7';
       ctx.fillRect(pad, y, W - 2 * pad, rowH);
@@ -784,13 +785,38 @@
       });
       ctx.strokeStyle = '#d5dde3'; ctx.beginPath(); ctx.moveTo(pad, y + rowH); ctx.lineTo(W - pad, y + rowH); ctx.stroke();
     });
-    var url = '';
-    try { url = canvas.toDataURL('image/png'); } catch (e) { url = ''; }
-    if (!url) { if (msg) { msg.textContent = 'مقدرتش أعمل الصورة — جرّب من الموبايل.'; msg.className = 'form-msg err'; } return; }
-    var a = document.createElement('a');
-    a.href = url; a.download = 'تقرير-مندوب-' + todayISO() + '.png';
-    document.body.appendChild(a); a.click(); a.remove();
-    if (msg) { msg.textContent = '✅ الصورة اتنزّلت — ابعتها على واتساب.'; msg.className = 'form-msg ok'; }
+    return canvas;
+  }
+  function downloadReportImage() {
+    var msg = $('#report2-dl-msg');
+    if (!lastReport2Rows || !lastReport2Rows.length) { if (msg) { msg.textContent = 'اعرض التقرير الأول.'; msg.className = 'form-msg err'; } return; }
+    var rows = lastReport2Rows;
+    var total = 0, delAmt = 0;
+    rows.forEach(function (r) { total += r.amount; if (r.status.indexOf('تم التسليم') === 0) delAmt += r.amount; });
+    var totals = { totalRows: rows.length, total: total, delAmt: delAmt };
+    var totalPages = Math.max(1, Math.ceil(rows.length / REPORT_IMAGE_PAGE_ROWS));
+    var ok = 0;
+    for (var i = 0; i < totalPages; i++) {
+      var pageRows = rows.slice(i * REPORT_IMAGE_PAGE_ROWS, (i + 1) * REPORT_IMAGE_PAGE_ROWS);
+      var canvas = drawReportImagePage(pageRows, i + 1, totalPages, totals);
+      if (!canvas) {
+        if (i === 0) { if (msg) { msg.textContent = 'تصدير الصورة مش مدعوم في المتصفح ده — جرّب من الموبايل.'; msg.className = 'form-msg err'; } }
+        continue;
+      }
+      var url = '';
+      try { url = canvas.toDataURL('image/png'); } catch (e) { url = ''; }
+      if (!url) continue;
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = totalPages === 1 ? ('تقرير-مندوب-' + todayISO() + '.png') : ('تقرير-مندوب-' + todayISO() + '-صفحة-' + (i + 1) + '.png');
+      document.body.appendChild(a); a.click(); a.remove();
+      ok++;
+    }
+    if (!ok) { if (msg) { msg.textContent = 'مقدرتش أعمل الصورة — جرّب من الموبايل.'; msg.className = 'form-msg err'; } return; }
+    if (msg) {
+      msg.textContent = totalPages === 1 ? '✅ الصورة اتنزّلت — ابعتها على واتساب.' : '✅ نزلت ' + totalPages + ' صور (كل صورة ' + REPORT_IMAGE_PAGE_ROWS + ' شحنة) — ابعتهم على واتساب.';
+      msg.className = 'form-msg ok';
+    }
   }
 
   /* ---------- تنبيه آخر اليوم + نسخة احتياطية (الرئيسية) ---------- */
@@ -1217,7 +1243,7 @@
       if (!lib) { if (!silent) alert('مقدرتش أحمّل مكتبة Supabase — اتأكد من النت وحاول تاني.'); return false; }
       if (!supabaseClient) supabaseClient = lib.createClient(window.DELIVERY_CONFIG.supabaseUrl, window.DELIVERY_CONFIG.supabaseAnonKey);
       return dbGetAll('outbox').then(function (items) {
-        if (!items.length) { alert('مفيش حاجة بانتظار المزامنة — كل حاجة متزامنة.'); return true; }
+        if (!items.length) { if (!silent) alert('مفيش حاجة بانتظار المزامنة — كل حاجة متزامنة.'); return true; }
         var chain = Promise.resolve(0);
         items.forEach(function (item) {
           chain = chain.then(function (done) {
@@ -1248,9 +1274,206 @@
       });
     });
   }
+  /* ---------- السحب من السحابة (pull sync — جولة 9، بند 63) ----------
+     التطبيق كان بيرفع بس (outbox)؛ موبايل جديد بنفس الحساب مكنش
+     بيلاقي حاجة. السحب بينزّل السجلات الظاهرة للمستخدم (نفس قواعد
+     الشجرة: شغله وشغل اللي تحته، والأدمن الكل) ويدمجها محليًا:
+     - آخر تعديل يكسب حسب تاريخ السجل (updated_at أو ما يقابله).
+     - المسح من جهاز تاني بيوصل: اللي مش موجود على السيرفر بيتمسح
+       محليًا — بس لو السحب نجح ورجّع رد سليم؛ لو فشل أو رجّع فاضي
+       ومحليًا فيه بيانات، المقارنة بتتخطى خالص. واللي ليه أمر معلّق
+       في الـ outbox مبيتمسحش أبدًا.
+     - الحقول المحلية بس (is_demo و _route_order) بتفضل زي ما هي
+       لما نسخة السيرفر الأحدث تغطّي السجل المحلي.
+     - الترتيب: الرفع الأول وبعدين السحب — عشان تعديلاتك ومسحك
+       المحلي يوصل السيرفر الأول، والسحب ميجيش يرجّع حاجة اتمسحت.
+     - السحب التلقائي مرة واحدة بس في الجلسة (دخول / فتح / رجوع
+       النت)؛ والزرار اليدوي في الإعدادات يسحب في أي وقت. */
+  var pullDoneThisSession = false;
+  var pullInFlight = false;
+  var PULL_PAGE = 1000;
+  function ensureSupabaseClient() {
+    return loadSupabaseLib().then(function (lib) {
+      if (!lib) return null;
+      if (!supabaseClient) supabaseClient = lib.createClient(window.DELIVERY_CONFIG.supabaseUrl, window.DELIVERY_CONFIG.supabaseAnonKey);
+      return supabaseClient;
+    });
+  }
+  function rowTs(row) {
+    if (!row) return '';
+    return String(row.updated_at || row.created_at || row.event_at || row.assigned_at || row.logged_at || row.started_at || '');
+  }
+  function fetchSupaAll(client, supaTable, orderCol) {
+    var all = [];
+    function page(from) {
+      return client.from(supaTable).select('*').order(orderCol, { ascending: true }).range(from, from + PULL_PAGE - 1).then(function (res) {
+        if (res.error || !Array.isArray(res.data)) return { ok: false, rows: [] };
+        all = all.concat(res.data);
+        if (res.data.length < PULL_PAGE) return { ok: true, rows: all };
+        return page(from + PULL_PAGE);
+      }).catch(function () { return { ok: false, rows: [] }; });
+    }
+    return page(0);
+  }
+  // تعريف كل مخزن بيتسحب: المخزن المحلي، جدول السحابة، عمود
+  // الترتيب للصفحات. مخزن settings فيه نوعين: vehicle_* و ui_text.
+  var PULL_DEFS = [
+    { store: 'users', supa: 'users', order: 'id' },
+    { store: 'parcels', supa: 'parcels', order: 'id' },
+    { store: 'assignments', supa: 'assignments', order: 'id' },
+    { store: 'events', supa: 'delivery_events', order: 'id' },
+    { store: 'expenses', supa: 'expenses', order: 'id' },
+    { store: 'fuel', supa: 'fuel_logs', order: 'id' },
+    { store: 'trips', supa: 'trips', order: 'id' },
+    { store: 'customers', supa: 'customers', order: 'id' },
+    { store: 'settings', supa: 'vehicle_settings', order: 'user_id', kind: 'vehicle' },
+    { store: 'settings', supa: 'app_settings', order: 'key', kind: 'app' }
+  ];
+  function pullLocalId(def, row) {
+    if (def.kind === 'vehicle') return 'vehicle_' + row.user_id;
+    if (def.kind === 'app') return row.key;
+    return row.id;
+  }
+  function pullToLocal(def, row) {
+    if (def.kind === 'vehicle') { var v = Object.assign({}, row); v.id = 'vehicle_' + row.user_id; return v; }
+    if (def.kind === 'app') return { id: row.key, key: row.key, value: row.value, updated_at: row.updated_at };
+    return Object.assign({}, row);
+  }
+  function pullOutboxTable(def) {
+    if (def.kind === 'vehicle') return 'vehicle_settings';
+    if (def.kind === 'app') return 'app_settings';
+    return def.store;
+  }
+  function pullOutboxKey(def, record) {
+    if (def.kind === 'vehicle') return 'vehicle_' + record.user_id;
+    if (def.kind === 'app') return record.key;
+    return record.id;
+  }
+  // في مخزن settings فيه سجلات محلية بس (reminder_on و areas_*)
+  // ملهاش سحابة — المقارنة متمسحش غير النوع المتزامن بس.
+  function pullIsSyncedKind(def, localRow) {
+    if (def.store !== 'settings') return true;
+    if (def.kind === 'vehicle') return String(localRow.id || '').indexOf('vehicle_') === 0;
+    if (def.kind === 'app') return localRow.id === 'ui_text';
+    return false;
+  }
+  function pullFilterRows(def, rows, ctx) {
+    if (def.store === 'users') return rows; // الشجرة محتاجة كل المستخدمين؛ العرض بيتفلتر وقت الرسم
+    if (def.store === 'parcels') return visibleParcels(ctx.me, ctx.users, rows);
+    if (def.store === 'assignments') return rows.filter(function (r) { return ctx.visIds.indexOf(r.from_user_id) !== -1 || ctx.visIds.indexOf(r.to_user_id) !== -1; });
+    if (def.store === 'customers') return rows.filter(function (r) { return ctx.visIds.indexOf(r.created_by) !== -1; });
+    if (def.kind === 'vehicle') return rows.filter(function (r) { return ctx.visIds.indexOf(r.user_id) !== -1; });
+    if (def.kind === 'app') return rows;
+    return rows.filter(function (r) { return ctx.visIds.indexOf(r.user_id) !== -1; }); // events, expenses, fuel, trips
+  }
+  function pullOneStore(client, def, ctx) {
+    return fetchSupaAll(client, def.supa, def.order).then(function (res) {
+      if (!res.ok) return { ok: false, added: 0, updated: 0, removed: 0 };
+      var visible = pullFilterRows(def, res.rows, ctx);
+      var remoteKeys = {};
+      visible.forEach(function (r) { remoteKeys[String(pullLocalId(def, r))] = true; });
+      var chain = Promise.resolve({ added: 0, updated: 0 });
+      visible.forEach(function (r) {
+        chain = chain.then(function (acc) {
+          var lid = pullLocalId(def, r);
+          return dbGet(def.store, lid).then(function (local) {
+            if (!local) return dbPut(def.store, pullToLocal(def, r)).then(function () { acc.added++; return acc; });
+            if (rowTs(r) > rowTs(local)) {
+              var merged = pullToLocal(def, r);
+              if (local.is_demo) merged.is_demo = true; // علامة محلية بس — بتفضل
+              if (local._route_order !== undefined) merged._route_order = local._route_order;
+              return dbPut(def.store, merged).then(function () { acc.updated++; return acc; });
+            }
+            return acc;
+          });
+        });
+      });
+      return chain.then(function (acc) {
+        // المقارنة (مسح اللي مش موجود على السيرفر): بس لو السحب نجح.
+        // ولو السيرفر رجّع صفر ومحليًا فيه بيانات — حالة مشبوهة
+        // (مشروع غلط / رد فاضي) فبنخطّي المقارنة خالص ونخلّي كل حاجة.
+        return dbGetAll(def.store).then(function (locals) {
+          var syncedKind = locals.filter(function (l) { return pullIsSyncedKind(def, l); });
+          if (!visible.length && syncedKind.length) return { ok: true, added: acc.added, updated: acc.updated, removed: 0 };
+          return dbGetAll('outbox').then(function (items) {
+            var pending = {};
+            items.forEach(function (it) {
+              if (it.table === pullOutboxTable(def)) pending[String(pullOutboxKey(def, it.record))] = true;
+            });
+            var delChain = Promise.resolve(0);
+            syncedKind.forEach(function (l) {
+              if (!remoteKeys[String(l.id)] && !pending[String(l.id)]) {
+                delChain = delChain.then(function (n) { return dbDelete(def.store, l.id).then(function () { return n + 1; }); });
+              }
+            });
+            return delChain.then(function (removed) { return { ok: true, added: acc.added, updated: acc.updated, removed: removed }; });
+          });
+        });
+      });
+    });
+  }
+  function pullAllStores(client) {
+    var totals = { ok: true, added: 0, updated: 0, removed: 0 };
+    // المستخدمين الأول — الشجرة محتاجاهم عشان نحسب الظاهر للباقي
+    return pullOneStore(client, PULL_DEFS[0], { me: currentUser, users: [], visIds: [] }).then(function (r0) {
+      totals.added += r0.added; totals.updated += r0.updated; totals.removed += r0.removed;
+      if (!r0.ok) { totals.ok = false; return totals; }
+      return dbGetAll('users').then(function (users) {
+        var ctx = { me: currentUser, users: users, visIds: visibleUserIds(currentUser, users) };
+        var chain = Promise.resolve();
+        PULL_DEFS.slice(1).forEach(function (def) {
+          chain = chain.then(function () {
+            return pullOneStore(client, def, ctx).then(function (r) {
+              if (!r.ok) totals.ok = false;
+              totals.added += r.added; totals.updated += r.updated; totals.removed += r.removed;
+            });
+          });
+        });
+        return chain.then(function () { return totals; });
+      });
+    });
+  }
+  function refreshCurrentScreen() {
+    if (['home', 'my-parcels', 'account', 'customers', 'report', 'admin', 'users', 'pending', 'shipments', 'parcels'].indexOf(currentScreen) !== -1) showScreen(currentScreen);
+  }
+  function pullFromSupabase(opts) {
+    opts = opts || {};
+    if (!currentUser) return Promise.resolve(false);
+    if (!supabaseConfigured() || !navigator.onLine) return Promise.resolve(false);
+    if (pullInFlight) return Promise.resolve(false);
+    if (!opts.manual && pullDoneThisSession) return Promise.resolve(false);
+    pullInFlight = true;
+    return ensureSupabaseClient().then(function (client) {
+      if (!client) { pullInFlight = false; return false; }
+      return pullAllStores(client).then(function (totals) {
+        pullInFlight = false;
+        if (totals.ok) { pullDoneThisSession = true; updateSyncBadge(); refreshCurrentScreen(); }
+        return totals;
+      });
+    }).catch(function () { pullInFlight = false; return false; });
+  }
+  // الرفع الأول وبعدين السحب — عشان تعديلاتك ومسحك المحلي يوصل
+  // السيرفر الأول، والسحب ميجيش يرجّع حاجة اتمسحت.
+  function syncPushThenPull(opts) {
+    return syncOutbox({ silent: true }).then(function () { return pullFromSupabase(opts || {}); }).catch(function () { return false; });
+  }
+  // موبايل جديد: المستخدم مش موجود محليًا أصلًا — نزّل جدول
+  // المستخدمين من السحابة الأول وبعدين حاول الدخول تاني.
+  function fetchRemoteUsers() {
+    if (!supabaseConfigured() || !navigator.onLine) return Promise.resolve(null);
+    return ensureSupabaseClient().then(function (client) {
+      if (!client) return null;
+      return fetchSupaAll(client, 'users', 'id').then(function (res) {
+        if (!res.ok) return null;
+        var chain = Promise.resolve();
+        res.rows.forEach(function (r) { chain = chain.then(function () { return dbPut('users', Object.assign({}, r)); }); });
+        return chain.then(function () { return res.rows; });
+      });
+    }).catch(function () { return null; });
+  }
   window.addEventListener('online', function () {
     updateSyncBadge();
-    if (supabaseConfigured()) syncOutbox({ silent: true }); // النت رجع — زامن لوحدك
+    if (supabaseConfigured()) syncPushThenPull({}); // النت رجع — ارفع وبعدين نزّل لوحدك
   });
   window.addEventListener('offline', updateSyncBadge);
   // محاولة تلقائية كل دقيقة لما النت شغال — عشان التعديلات توصل
@@ -1406,7 +1629,7 @@
     return loadUiText().then(function () {
       return ensureMainAdmin().then(function (users) {
         return loadCurrentUser().then(function (me) {
-          if (me) { return flipRescheduledDue().then(function () { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); }); }
+          if (me) { return flipRescheduledDue().then(function () { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); syncPushThenPull({}); }); }
           // مش مسجّل دخول: الصفحة الرئيسية (الاسم + رسمة + زرارين بس)
           showScreen('landing'); updateSyncBadge();
         });
@@ -1431,17 +1654,43 @@
   }
 
   function doLogin(username, password, msgEl) {
-    return dbGetAll('users').then(function (users) {
-      var u = null;
-      var want = normalizeUsername(username);
+    function findUser(users) {
+      var u = null, want = normalizeUsername(username);
       users.forEach(function (x) { if (normalizeUsername(x.username) === want) u = x; });
-      if (!u) { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; return false; }
-      if (u.active === false) { msgEl.textContent = 'حسابك لسه متفعلش — الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها ادخل تاني.'; msgEl.className = 'form-msg err'; return false; }
+      return u;
+    }
+    function checkPass(u) {
       return hashPassword(password).then(function (h) {
         if (h !== u.password_hash) { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; return false; }
         setSessionId(u.id); currentUser = u;
         msgEl.textContent = ''; showScreen('home');
+        syncPushThenPull({}); // دخول — ارفع اللي معلّق وبعدين نزّل شغلك من السيرفر
         return true;
+      });
+    }
+    function attempt(users) {
+      var u = findUser(users);
+      if (!u) return 'notfound';
+      if (u.active === false) { msgEl.textContent = 'حسابك لسه متفعلش — الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها ادخل تاني.'; msgEl.className = 'form-msg err'; return false; }
+      if (!u.password_hash) return 'nohash';
+      return checkPass(u);
+    }
+    return dbGetAll('users').then(function (users) {
+      var r = attempt(users);
+      if (r !== 'notfound' && r !== 'nohash') return r;
+      // مش موجود محليًا (موبايل جديد) أو من غير هاش — جرّب السحابة مرة واحدة
+      return fetchRemoteUsers().then(function (rows) {
+        if (!rows) {
+          if (r === 'notfound') { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; }
+          else { msgEl.textContent = 'مقدرتش أوصل للسيرفر — اتأكد من النت وحاول تاني.'; msgEl.className = 'form-msg err'; }
+          return false;
+        }
+        return dbGetAll('users').then(function (users2) {
+          var r2 = attempt(users2);
+          if (r2 === 'notfound') { msgEl.textContent = 'اسم المستخدم مش موجود.'; msgEl.className = 'form-msg err'; return false; }
+          if (r2 === 'nohash') { msgEl.textContent = 'كلمة السر غلط.'; msgEl.className = 'form-msg err'; return false; }
+          return r2;
+        });
       });
     });
   }
@@ -3558,9 +3807,18 @@
         (supabaseConfigured()
           ? '<p>بانتظار المزامنة: <b>' + items.length + ' سجل</b> • الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>'
           : '<p>سجلات محفوظة على موبايلك: <b>' + items.length + '</b> (حساب الأدمن والإعدادات اللي بيتعملوا لوحدهم) — هتتزامن لوحدها أول ما توصّل Supabase. الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>') +
-        '<button type="button" class="btn btn-block" id="sync-now-btn">🔄 زامن دلوقتي</button>';
+        '<button type="button" class="btn btn-block" id="sync-now-btn">🔄 زامن دلوقتي</button>' +
+        '<button type="button" class="btn btn-block" id="pull-now-btn">⬇️ حدّث من السيرفر</button>';
       var b = $('#sync-now-btn');
       if (b) b.addEventListener('click', function () { syncOutbox().then(function () { renderSettings(); }); });
+      var pb = $('#pull-now-btn');
+      if (pb) pb.addEventListener('click', function () {
+        pullFromSupabase({ manual: true }).then(function (res) {
+          if (res && res.ok) alert('✅ اتحدث من السيرفر — نزل ' + (res.added + res.updated) + ' سجل، واتمسح ' + res.removed + ' سجل مش موجود على السيرفر.');
+          else alert('مقدرتش أحدث من السيرفر — اتأكد من النت وحاول تاني.');
+          renderSettings();
+        });
+      });
     });
   }
 
