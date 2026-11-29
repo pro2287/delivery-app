@@ -62,6 +62,7 @@
         <p class="landing-illustration" aria-hidden="true">📦🏍️🗺️</p>
         <button type="button" class="btn btn-block" data-goto="login">تسجيل دخول</button>
         <button type="button" class="btn btn-secondary btn-block" data-goto="register">إنشاء حساب جديد</button>
+        <p class="muted" id="landing-version"></p>
       </div>
     </section>
 
@@ -135,10 +136,6 @@
           <p class="muted">لو لسه فيه شحنات معلقة آخر اليوم، المنبّه يفكّرك.</p>
           <button type="button" class="btn btn-block" id="backup-btn">💾 نسخة احتياطية</button>
           <p class="muted">نزّل كل بياناتك (شحنات وعملاء وحسابات) في ملف على موبايلك. كده كده كل حاجة بتتسجل أونلاين لما يفتح نت، بس النسخة دي احتياطي معاك.</p>
-        </div>
-        <div class="card" id="demo-card" hidden>
-          <button type="button" class="btn btn-secondary btn-block" id="seed-demo-btn">🧪 جرّب بيانات وهمية</button>
-          <p class="muted">بيضيف 20 شحنة وهمية لمندوبين تجريبيين جنب شغلك الحقيقي — عشان تشوف التقارير بالأرقام. وتمسحهم أي وقت من الإعدادات.</p>
         </div>
       </div>
     </section>
@@ -250,6 +247,7 @@
         <div>
           <label for="p-address">العنوان بالتفصيل <span class="req-star">*</span></label>
           <textarea id="p-address" name="address" required></textarea>
+          <div id="p-address-pick" hidden></div>
         </div>
         <div>
           <label for="p-name">اسم المستلم <span class="req-star">*</span></label>
@@ -852,6 +850,57 @@
       <div id="customer-report-output"></div>
     </section>
 
+    <!-- ===== تعديل بيانات عميل (جولة 10 — بند 67) ===== -->
+    <section class="screen" data-screen="customer-edit" id="screen-customer-edit" aria-label="تعديل بيانات العميل">
+      <button type="button" class="back-link" data-goto="customers">← رجوع للعملاء</button>
+      <h2>✏️ تعديل بيانات العميل</h2>
+      <form id="customer-edit-form" class="card" novalidate>
+        <div>
+          <label for="ce-name">اسم العميل <span class="req-star">*</span></label>
+          <input type="text" id="ce-name" name="name" required>
+        </div>
+        <div>
+          <label for="ce-phone">رقم التليفون <span class="req-star">*</span></label>
+          <input type="tel" id="ce-phone" name="phone" inputmode="tel" dir="ltr" style="text-align:right" required>
+        </div>
+        <div>
+          <label for="ce-governorate">المحافظة</label>
+          <select id="ce-governorate" name="governorate">
+            <option value="المنوفية" selected>المنوفية</option>
+          </select>
+        </div>
+        <div>
+          <label for="ce-center">المركز <span class="req-star">*</span></label>
+          <select id="ce-center" name="center" required></select>
+        </div>
+        <div>
+          <label for="ce-village-search">ابحث عن القرية</label>
+          <input type="search" id="ce-village-search" name="village-search" placeholder="اكتب اسم القرية">
+        </div>
+        <div>
+          <label for="ce-village">القرية <span class="req-star">*</span></label>
+          <select id="ce-village" name="village" required></select>
+        </div>
+        <div id="ce-village-custom-wrap" hidden>
+          <label for="ce-village-custom">اكتب القرية بنفسك <span class="req-star">*</span></label>
+          <input type="text" id="ce-village-custom" name="village-custom">
+        </div>
+        <div>
+          <label for="ce-address">العنوان <span class="req-star">*</span></label>
+          <textarea id="ce-address" name="address" required></textarea>
+        </div>
+        <div>
+          <label>عناوين إضافية</label>
+          <div id="ce-extra-addresses"></div>
+          <button type="button" class="btn btn-secondary" id="ce-add-address">➕ عنوان تاني</button>
+          <p class="muted">لو للعميل أكتر من عنوان، ضيفهم هنا — ولما تسجّل له شحنة هتختار العنوان المناسب.</p>
+        </div>
+        <p id="customer-edit-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="submit" class="btn btn-block">💾 احفظ بيانات العميل</button>
+        <button type="button" class="btn btn-danger btn-block" id="customer-edit-delete">🗑️ مسح العميل</button>
+      </form>
+    </section>
+
     <!-- ===== admin: المستخدمين + تحليل كل مندوب + تعديل الواجهة ===== -->
     <section class="screen" data-screen="admin" id="screen-admin" aria-label="admin">
       <h2>🛡️ admin</h2>
@@ -914,9 +963,6 @@
       </div>
       <div class="card">
         <h3>⚠️ منطقة الخطر</h3>
-        <button type="button" class="btn btn-block" id="delete-demo-btn">🗑️ امسح البيانات الوهمية بس</button>
-        <p class="muted">بيمسح الشحنات والمناديب الوهميين بس — وبيسيب شغلك الحقيقي زي ما هو. هيوريك العدد بالظبط قبل ما يمسح.</p>
-        <p id="delete-demo-msg" class="form-msg" role="status" aria-live="polite"></p>
         <button type="button" class="btn btn-danger btn-block" id="reset-demo-btn">🗑️ امسح كل البيانات (ابدأ من جديد)</button>
       </div>
     </section>

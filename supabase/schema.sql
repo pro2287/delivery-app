@@ -258,6 +258,7 @@ create table if not exists customers (
   name text not null,
   phone text not null,
   address text,
+  addresses jsonb not null default '[]',
   district text,
   village text,
   village_custom text,
@@ -328,6 +329,7 @@ alter table parcels add column if not exists village_custom text;
 alter table parcels add column if not exists total_amount numeric not null default 0;
 alter table parcels add column if not exists received_date date;
 alter table parcels add column if not exists rescheduled_from date; -- جولة 8: يوم التأجيل الأصلي
+alter table customers add column if not exists addresses jsonb not null default '[]'; -- جولة 10: عناوين إضافية للعميل
 
 -- ---------- صلاحيات الـ REST API ----------
 -- لازم: سياسات RLS لوحدها مش كفاية — PostgREST بيرفض أي جدول
