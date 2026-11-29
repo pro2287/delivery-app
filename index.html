@@ -279,6 +279,27 @@
         <p id="parcel-msg" class="form-msg" role="status" aria-live="polite"></p>
         <div id="parcel-edit-tools" hidden>
           <p class="muted" id="parcel-edit-status"></p>
+          <div id="parcel-edit-status-box">
+            <p class="muted">غيّر الحالة من هنا (لو دوست غلط):</p>
+            <div class="chip-row" role="group" aria-label="تغيير الحالة">
+              <button type="button" class="chip" data-edit-status="pending">معلقة ⏳</button>
+              <button type="button" class="chip" data-edit-status="delivered">تم التسليم ✓</button>
+              <button type="button" class="chip" data-edit-status="rejected">مرفوضة ✗</button>
+              <button type="button" class="chip" data-edit-status="rescheduled">مؤجلة 🕐</button>
+              <button type="button" class="chip" data-edit-status="returned">مرتجع ↩️</button>
+            </div>
+            <div id="parcel-edit-reject-box" hidden></div>
+            <div id="parcel-edit-reschedule-box" hidden>
+              <p class="muted">هتطلع بكرة ولا بتاريخ تاني؟</p>
+              <div class="chip-row" role="group" aria-label="ميعاد التأجيل">
+                <button type="button" class="chip" data-edit-postpone-choice="tomorrow">بكرة</button>
+                <button type="button" class="chip" data-edit-postpone-choice="date">تاريخ تاني</button>
+              </div>
+              <div id="parcel-edit-postpone-date-wrap" hidden><label>اختار التاريخ</label><input type="date" id="parcel-edit-postpone-date" lang="ar"></div>
+            </div>
+            <div id="parcel-edit-return-box" hidden></div>
+            <p class="form-msg" id="parcel-edit-status-msg" role="status" aria-live="polite"></p>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="btn btn-secondary" id="parcel-edit-revert" hidden>↩️ تراجع عن الحالة (رجّعها معلقة)</button>
             <button type="button" class="btn btn-danger" id="parcel-edit-delete">🗑️ مسح الشحنة دي</button>

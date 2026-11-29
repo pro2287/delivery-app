@@ -585,6 +585,7 @@ table.report tr.total td { font-weight: 900; font-size: 17px; background: #fff; 
 .parcel-row .pr-line1 .pr-num { color: var(--teal); font-weight: 900; }
 .parcel-row .pr-line1 .pr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .parcel-row .pr-line1 .pr-amt { direction: ltr; unicode-bidi: plaintext; font-weight: 900; }
+.parcel-row .pr-line1 .pr-phone { white-space: nowrap; font-weight: normal; color: var(--muted); font-size: 13px; }
 .parcel-row .pr-line2 { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .parcel-row .pr-line3 { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .parcel-row .my-row-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }

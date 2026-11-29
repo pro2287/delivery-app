@@ -360,18 +360,28 @@
      تتعامل كمعلقة عادية (في العدادات والفلترة والشارات)؛ واللي
      تاريخها لسه مجاش وتاريخ تأجيلها = اليوم المعروض تفضل مؤجلة. */
   /* ---------- رقم النسخة المعروض (بند 72) ----------
-     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.19.
+     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.20.
      - الـ MINOR بيزيد واحد مع كل جولة تعديلات (1.20، 1.21...).
      - بعد تعديلين-تلاتة، لما التطبيق يستقر، الـ MAJOR بيبقى 2
        والـ MINOR بيتصفّر (2.0)، وبعدها 2.1 و2.2 و2.3 وهكذا.
      - ده رقم عرض بس، ومفصول عن اسم الكاش الداخلي في sw.js
-       (delivery-courier-v19) — مفيش قاعدة إنه يطابق الكاش. */
+       (delivery-courier-v21) — مفيش قاعدة إنه يطابق الكاش. */
   var APP_MAJOR = 1;
-  var APP_MINOR = 19;
-  var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.19
+  var APP_MINOR = 20;
+  var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.20
   function parcelDisplayStatus(p, viewedDate) {
     if (p.status === 'rescheduled' && viewedDate && parcelDay(p) && parcelDay(p) <= viewedDate) return 'pending';
     return p.status;
+  }
+  /* ---------- جولة 12 — بند 74: يوم التأجيل الأصلي ----------
+     المؤجلة القديمة (من قبل ما يتسجّل rescheduled_from) ملهاش
+     التاريخ على السجل — بيتجاب من حدث التأجيل نفسه (آخر حدث
+     rescheduled للشحنة)، عشان يتكتب "(مؤجل من 29/11)" صح. */
+  function rescheduledFromOf(p, events) {
+    if (p.rescheduled_from) return p.rescheduled_from;
+    var d = '';
+    (events || []).forEach(function (e) { if (e.parcel_id === p.id && e.status === 'rescheduled') d = (e.event_at || '').slice(0, 10); });
+    return d;
   }
   function flipRescheduledDue() {
     var today = todayISO();
@@ -2306,7 +2316,7 @@
         '<div class="stat"><div class="num">' + fmtInt(rescheduled) + '</div><div class="lbl">مؤجلة</div></div>' +
         '<div class="stat"><div class="num">' + fmtInt(remaining) + '</div><div class="lbl">باقي</div></div>';
       var ul = $('#ship-list');
-      ul.innerHTML = list.map(function (p) { return parcelCard(p, users, shipmentsDate); }).join('');
+      ul.innerHTML = list.map(function (p) { return parcelCard(p, users, shipmentsDate, events); }).join('');
       $('#ship-empty').style.display = list.length ? 'none' : '';
       $$('#ship-list li').forEach(function (li) {
         li.addEventListener('click', function () { currentParcelId = li.dataset.parcelId; showScreen('parcel-detail'); });
@@ -2634,17 +2644,29 @@
   function parcelStatusBadge(p) {
     return '<span class="badge ' + p.status + '">' + (STATUS_LABEL[p.status] || p.status) + '</span>';
   }
-  function parcelCard(p, users, viewedDate) {
+  function parcelCard(p, users, viewedDate, events) {
     var assignee = '';
     if (p.assigned_to) {
       var u = null; users.forEach(function (x) { if (x.id === p.assigned_to) u = x; });
       if (u) assignee = ' • مع: ' + esc(u.display_name);
     }
     var badge = viewedDate ? myParcelStatusBadge(p, viewedDate) : parcelStatusBadge(p);
+    // جولة 12 — بند 74: المؤجلة يبان عليها يوم التأجيل الأصلي
+    // (مؤجل من …) لما يومها ييجي، و"اتأجلت لـ …" قبل يومها.
+    var reschedLine = '';
+    if (p.status === 'rescheduled') {
+      if (viewedDate && parcelDisplayStatus(p, viewedDate) === 'pending') {
+        var rf = rescheduledFromOf(p, events);
+        if (rf) reschedLine = '<div class="meta">(مؤجل من <b>' + fmtDateDMY(rf) + '</b>)</div>';
+      } else {
+        reschedLine = '<div class="meta">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
+      }
+    }
     return '<li data-parcel-id="' + p.id + '" style="cursor:pointer">' +
       '<div class="title">' + esc(p.recipient_name) + ' ' + badge + '</div>' +
       '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + '</div>' +
       '<div class="meta">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • #' + esc(p.awb) : '') + assignee + '</div>' +
+      reschedLine +
       '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>' +
       '</li>';
   }
@@ -3046,6 +3068,11 @@
      ببيانات الشحنة، والحفظ بيحدّثها بدل ما يعمل شحنة جديدة. */
   var editingParcelId = null;
   var editingParcel = null;
+  /* جولة 12 — بند 75: اختيار الحالة جوه فورم التعديل —
+     عشان الدوسة الغلط تتصلّح من التعديل نفسه (من تم التسليم
+     لتم الرفض، أو تأجيل بتاريخ جديد، أو رجوعها معلقة).
+     الحالة بتتطبق مع الحفظ، وبتتسجّل كحدث زي باقي المسارات. */
+  var editStatusChoice = null; // {status, reason, custom, returnReason, returnCustom, postponeChoice, postponeDate}
   function openParcelEdit(parcelId) {
     dbGet('parcels', parcelId).then(function (p) {
       if (!p) return;
@@ -3078,13 +3105,124 @@
     var sub = $('#parcel-form button[type="submit"]'); if (sub) sub.textContent = '💾 احفظ التعديل';
     var tools = $('#parcel-edit-tools'); if (tools) tools.hidden = false;
     var st = $('#parcel-edit-status'); if (st) st.textContent = 'الحالة دلوقتي: ' + (STATUS_LABEL[p.status] || p.status);
+    // جولة 12 — بند 75: اختيار الحالة يبدأ من الحالة الحالية
+    editStatusChoice = {
+      status: p.status, reason: p.rejection_reason || p.failure_reason || '', custom: p.rejection_custom || '',
+      returnReason: p.return_reason || '', returnCustom: p.return_custom || '',
+      postponeChoice: 'tomorrow', postponeDate: addDaysISO(parcelDay(p), 1)
+    };
+    renderEditStatusBox();
     var rv = $('#parcel-edit-revert');
     if (rv) rv.hidden = !(p.status === 'delivered' || p.status === 'rejected' || p.status === 'rescheduled' || p.status === 'returned');
     var msg = $('#parcel-msg');
     if (msg) { msg.textContent = 'بتعدّل شحنة ' + (p.recipient_name || '') + ' — غيّر اللي عايزه واحفظ.'; msg.className = 'form-msg'; }
   }
+  /* جولة 12 — بند 75: رسم صندوق تغيير الحالة في فورم التعديل —
+     الشيبس + صندوق السبب (رفض/مرتجع) أو صندوق التاريخ (تأجيل)
+     على حسب الحالة المختارة. */
+  function renderEditStatusBox() {
+    var ch = editStatusChoice; if (!ch) return;
+    var p = editingParcel;
+    $$('#parcel-edit-status-box [data-edit-status]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.editStatus === ch.status)); });
+    var st = $('#parcel-edit-status');
+    if (st && p) {
+      st.textContent = ch.status === p.status
+        ? 'الحالة دلوقتي: ' + (STATUS_LABEL[p.status] || p.status)
+        : 'الحالة دلوقتي: ' + (STATUS_LABEL[p.status] || p.status) + ' — هتتغير لـ: ' + (STATUS_LABEL[ch.status] || ch.status);
+    }
+    var rj = $('#parcel-edit-reject-box');
+    if (rj) {
+      rj.hidden = ch.status !== 'rejected';
+      if (ch.status === 'rejected') {
+        rj.innerHTML = '<p class="muted">سبب الرفض — اختار واحد (إجباري):</p>' +
+          '<div class="reason-grid">' + (uiText.rejection_reasons || []).map(function (r) {
+            return '<button type="button" class="reason-btn" data-edit-reason="' + esc(r.key) + '" aria-pressed="' + String(ch.reason === r.key) + '"><span class="ico">' + esc(r.icon || '❌') + '</span>' + esc(r.label) + '</button>';
+          }).join('') +
+          '<button type="button" class="reason-btn other" data-edit-reason="other" aria-pressed="' + String(ch.reason === 'other') + '"><span class="ico">✏️</span>' + esc(uiText.rejection_other_label || 'غير ذلك') + '</button></div>' +
+          '<div' + (ch.reason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
+          '<input type="text" id="parcel-edit-reject-custom" value="' + esc(ch.custom || '') + '"></div>';
+      }
+    }
+    var rs = $('#parcel-edit-reschedule-box');
+    if (rs) {
+      rs.hidden = ch.status !== 'rescheduled';
+      if (ch.status === 'rescheduled') {
+        $$('#parcel-edit-reschedule-box [data-edit-postpone-choice]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.editPostponeChoice === (ch.postponeChoice || 'tomorrow'))); });
+        var w = $('#parcel-edit-postpone-date-wrap'); if (w) w.hidden = (ch.postponeChoice || 'tomorrow') !== 'date';
+        var inp = $('#parcel-edit-postpone-date'); if (inp && !inp.value) inp.value = ch.postponeDate || '';
+      }
+    }
+    var rt = $('#parcel-edit-return-box');
+    if (rt) {
+      rt.hidden = ch.status !== 'returned';
+      if (ch.status === 'returned') {
+        rt.innerHTML = '<p class="muted">سبب المرتجع — اختار واحد (إجباري):</p>' +
+          '<div class="reason-grid">' + RETURN_REASONS.map(function (r) {
+            return '<button type="button" class="reason-btn" data-edit-return-reason="' + r.key + '" aria-pressed="' + String(ch.returnReason === r.key) + '">' + esc(r.label) + '</button>';
+          }).join('') +
+          '<button type="button" class="reason-btn other" data-edit-return-reason="other" aria-pressed="' + String(ch.returnReason === 'other') + '"><span class="ico">✏️</span>غير ذلك</button></div>' +
+          '<div' + (ch.returnReason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
+          '<input type="text" id="parcel-edit-return-custom" value="' + esc(ch.returnCustom || '') + '"></div>';
+      }
+    }
+    var m = $('#parcel-edit-status-msg'); if (m) { m.textContent = ''; m.className = 'form-msg'; }
+  }
+  /* تطبيق تغيير الحالة من فورم التعديل على الشحنة + تسجيله كحدث
+     (نفس قواعد المسارات السريعة: رفض بسبب، تأجيل بتاريخ، مرتجع
+     بسبب، معلقة بتصفير الأسباب، مسلّمة بتحصيل إجمالي المبلغ).
+     بترجّع الحدث (أو null لو مفيش تغيير) — والحفظ نفسه بيكمله
+     الـ submit اللي بيناديها. */
+  function buildEditStatusEvent(parcel, ch, oldStatus) {
+    var target = parcel.delivery_date;
+    if (ch.status === 'rescheduled') {
+      target = (ch.postponeChoice || 'tomorrow') === 'date' ? (ch.postponeDate || '') : addDaysISO(parcelDay(parcel), 1);
+    }
+    // مفيش تغيير في الحالة (ولا في تاريخ التأجيل) — متحققش من
+    // حاجة ومتسجّلش حدث (عشان تعديل حقل عادي في شحنة مرفوضة
+    // قديمة من غير سبب ميتعطّلش).
+    if (ch.status === oldStatus && !(ch.status === 'rescheduled' && target !== parcel.delivery_date)) return null;
+    if (ch.status === 'rescheduled' && !target) return { error: 'اختار تاريخ التأجيل.' };
+    if (ch.status === 'rejected' && !ch.reason) return { error: 'اختار سبب الرفض الأول — إجباري.' };
+    if (ch.status === 'rejected' && ch.reason === 'other' && !(ch.custom || '').trim()) return { error: 'اكتب سبب الرفض بنفسك.' };
+    if (ch.status === 'returned' && !ch.returnReason) return { error: 'اختار سبب المرتجع الأول — إجباري.' };
+    if (ch.status === 'returned' && ch.returnReason === 'other' && !(ch.returnCustom || '').trim()) return { error: 'اكتب سبب المرتجع بنفسك.' };
+    var ev = {
+      id: uid(), parcel_id: parcel.id, user_id: currentUser.id, status: ch.status,
+      failure_reason: '', rejection_reason: '', rejection_custom: '',
+      cod_collected: 0, note: 'تعديل الحالة من فورم التعديل', photo_data: '', lat: null, lng: null,
+      event_at: new Date().toISOString(), synced_at: null
+    };
+    if (ch.status === 'delivered') {
+      ev.cod_collected = totalOf(parcel);
+      parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
+      parcel.return_reason = ''; parcel.return_custom = '';
+    } else if (ch.status === 'rejected') {
+      ev.failure_reason = ch.reason; ev.rejection_reason = ch.reason; ev.rejection_custom = ch.custom || '';
+      parcel.failure_reason = ch.reason; parcel.rejection_reason = ch.reason; parcel.rejection_custom = ch.custom || '';
+      parcel.return_reason = ''; parcel.return_custom = '';
+    } else if (ch.status === 'rescheduled') {
+      ev.note = 'اتأجلت لـ ' + target;
+      parcel.rescheduled_from = parcelDay(parcel);
+      parcel.delivery_date = target;
+      parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
+      parcel.return_reason = ''; parcel.return_custom = '';
+    } else if (ch.status === 'returned') {
+      ev.failure_reason = ch.returnReason; ev.note = 'مرتجع: ' + returnLabel(ch.returnReason, ch.returnCustom || '');
+      parcel.return_reason = ch.returnReason; parcel.return_custom = ch.returnCustom || '';
+      parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
+    } else { // pending — تراجع عن الحالة (زي زرار التراجع)
+      ev.note = 'رجعت معلقة';
+      parcel.failure_reason = ''; parcel.rejection_reason = ''; parcel.rejection_custom = '';
+      parcel.return_reason = ''; parcel.return_custom = ''; parcel.rescheduled_from = '';
+      parcel.delivery_date = todayISO();
+    }
+    parcel.status = ch.status;
+    parcel.updated_at = new Date().toISOString();
+    return { event: ev };
+  }
   function resetParcelFormMode() {
     editingParcelId = null; editingParcel = null;
+    editStatusChoice = null;
     var sub = $('#parcel-form button[type="submit"]'); if (sub) sub.textContent = '💾 احفظ الشحنة';
     var tools = $('#parcel-edit-tools'); if (tools) tools.hidden = true;
     var pick = $('#p-address-pick'); if (pick) pick.hidden = true;
@@ -3232,9 +3370,9 @@
     var dline = $('#my-parcels-date-line');
     if (dline) dline.textContent = '📅 اليوم: ' + fmtDateDMY(myParcelsDate) + ' — ' + niceDate(myParcelsDate);
     flipRescheduledDue().then(function () {
-      return Promise.all([dbGetAll('users'), dbGetAll('parcels')]);
+      return Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]);
     }).then(function (all) {
-      var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
+      var users = all[0], parcels = visibleParcels(currentUser, users, all[1]), events = all[2];
       var dayList = parcels.filter(function (p) { return parcelDayMatches(p, myParcelsDate); });
       function sum(arr) { var t = 0; arr.forEach(function (p) { t += totalOf(p); }); return t; }
       var delivered = dayList.filter(function (p) { return p.status === 'delivered'; });
@@ -3271,30 +3409,38 @@
       ul.innerHTML = list.map(function (p, i) {
         var n = i + 1;
         var dispStatus = parcelDisplayStatus(p, myParcelsDate);
-        var isDone = dispStatus === 'delivered' || dispStatus === 'returned';
+        // جولة 12 — بند 75: الصف بيتقفل على حسب الحالة *المعروضة* في
+        // اليوم المعروض (مش المخزنة): مسلّمة/مرفوضة/مؤجلة/مرتجع →
+        // سطر واحد (الاسم + التليفون + الحالة) من غير اختيارات،
+        // و"تعديل" بس هي اللي بتفضل. المعلقة بس هي اللي اختياراتها
+        // ظاهرة. المؤجلة بتبان مقفولة في يوم تأجيلها، ومفتوحة
+        // بالاختيارات في يومها الجديد (وهي معلقة هناك).
+        var isCollapsed = dispStatus === 'delivered' || dispStatus === 'rejected' || dispStatus === 'rescheduled' || dispStatus === 'returned';
         var st = myParcelsAction[p.id] || {};
+        var reschedFrom = p.status === 'rescheduled' ? rescheduledFromOf(p, events) : '';
+        if (isCollapsed) {
+          var doneHead = '<li class="parcel-row parcel-row-done" data-parcel-id="' + p.id + '">' +
+            '<div class="pr-line1"><span class="pr-num">#' + n + '</span><span class="pr-name">' + esc(p.recipient_name) + '</span><span class="pr-phone">📞 ' + esc(p.recipient_phone || '—') + '</span>' + myParcelStatusBadge(p, myParcelsDate) +
+            '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button></div>';
+          if (p.status === 'rejected') {
+            doneHead += '<div class="pr-line3">سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b></div>';
+          }
+          if (p.status === 'returned') {
+            doneHead += '<div class="pr-line3">مرتجع: <b>' + esc(returnLabel(p.return_reason, p.return_custom)) + '</b></div>';
+          }
+          if (p.status === 'rescheduled') {
+            doneHead += '<div class="pr-line3">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
+          }
+          return doneHead + '</li>';
+        }
         var head = '<li class="parcel-row" data-parcel-id="' + p.id + '">' +
           '<div class="pr-line1"><span class="pr-num">#' + n + '</span><span class="pr-name">' + esc(p.recipient_name) + '</span>' + myParcelStatusBadge(p, myParcelsDate) + '<span class="pr-amt">' + fmtInt(totalOf(p)) + ' جنيه</span></div>' +
           '<div class="pr-line2">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • #' + esc(p.awb) : '') + ' • ' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + '</div>';
-        if (p.status === 'rejected') {
-          head += '<div class="pr-line3">سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b></div>';
+        // جولة 12 — بند 74: المؤجلة اللي يومها جه بتبان معلقة،
+        // ومكتوب عليها بين قوسين (مؤجل من يوم التأجيل).
+        if (p.status === 'rescheduled' && reschedFrom) {
+          head += '<div class="pr-line3">(مؤجل من <b>' + fmtDateDMY(reschedFrom) + '</b>)</div>';
         }
-        if (p.status === 'returned') {
-          head += '<div class="pr-line3">مرتجع: <b>' + esc(returnLabel(p.return_reason, p.return_custom)) + '</b></div>';
-        }
-        if (p.status === 'rescheduled' && dispStatus === 'rescheduled') {
-          head += '<div class="pr-line3">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
-        } else if (p.status === 'rescheduled') {
-          head += '<div class="pr-line3">اتأجلت من <b>' + fmtDateDMY(p.rescheduled_from || '') + '</b></div>';
-        }
-        // 43) اللي خلصت: تعديل (يفتح الفورم مملي) + تراجع (ترجع معلقة)
-        // (بند 64: المسح مش في الصف — المسح جوه فورم التعديل بس)
-        if (isDone) return head +
-          '<div class="my-row-actions">' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-my-revert="' + p.id + '">↩️ تراجع</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-my-open="' + p.id + '">فتح الشحنة</button>' +
-          '</div></li>';
         var box = '';
         if (st.mode === 'postpone') {
           var choice = st.postponeChoice || 'tomorrow';
@@ -4561,7 +4707,20 @@
       };
       }
       var wasEditing = !!editingParcel;
-      saveRecord('parcels', parcel).then(function () {
+      // جولة 12 — بند 75: تغيير الحالة من فورم التعديل (لو اتغيرت)
+      // — بيتطبق على الشحنة هنا، والحدث بيتسجّل مع الحفظ تحت.
+      var statusChange = null;
+      if (editingParcel && editStatusChoice) {
+        statusChange = buildEditStatusEvent(parcel, editStatusChoice, parcel.status);
+        if (statusChange && statusChange.error) {
+          var em = $('#parcel-edit-status-msg');
+          if (em) { em.textContent = statusChange.error; em.className = 'form-msg err'; }
+          return;
+        }
+      }
+      var saveP = saveRecord('parcels', parcel);
+      if (statusChange && statusChange.event) saveP = saveP.then(function () { return saveRecord('events', statusChange.event); });
+      saveP.then(function () {
         msg.textContent = wasEditing ? '✅ التعديل اتحفظ.' : '✅ الشحنة اتسجلت.'; msg.className = 'form-msg ok';
         // العميل بيتحفظ لوحده عشان المرة الجاية يتملا تلقائي
         upsertCustomer({ name: name, phone: parcel.recipient_phone, address: address, district: center, village: village, village_custom: villageCustom });
@@ -4574,6 +4733,37 @@
     // أدوات التعديل في فورم الشحنة (بتظهر في وضع التعديل بس)
     var per = $('#parcel-edit-revert');
     if (per) per.addEventListener('click', function () { var id = editingParcelId; if (!id) return; resetParcelFormMode(); revertParcelStatus(id); setTimeout(function () { showScreen('my-parcels'); }, 100); });
+    // جولة 12 — بند 75: اختيار الحالة جوه فورم التعديل (delegation
+    // عشان صناديق السبب بتترسم ديناميكي من renderEditStatusBox)
+    var esb = $('#parcel-edit-status-box');
+    if (esb) {
+      esb.addEventListener('click', function (e) {
+        if (!editStatusChoice) return;
+        var t = (e.target && e.target.closest) ? e.target.closest('[data-edit-status],[data-edit-postpone-choice],[data-edit-reason],[data-edit-return-reason]') : null;
+        if (!t) return;
+        if (t.dataset.editStatus) {
+          editStatusChoice.status = t.dataset.editStatus;
+        } else if (t.dataset.editPostponeChoice) {
+          editStatusChoice.postponeChoice = t.dataset.editPostponeChoice;
+        } else if (t.dataset.editReason) {
+          editStatusChoice.reason = t.dataset.editReason;
+          if (t.dataset.editReason !== 'other') editStatusChoice.custom = '';
+        } else if (t.dataset.editReturnReason) {
+          editStatusChoice.returnReason = t.dataset.editReturnReason;
+          if (t.dataset.editReturnReason !== 'other') editStatusChoice.returnCustom = '';
+        }
+        renderEditStatusBox();
+      });
+      esb.addEventListener('change', function (e) {
+        if (!editStatusChoice) return;
+        if (e.target.id === 'parcel-edit-postpone-date') editStatusChoice.postponeDate = e.target.value;
+      });
+      esb.addEventListener('input', function (e) {
+        if (!editStatusChoice) return;
+        if (e.target.id === 'parcel-edit-reject-custom') editStatusChoice.custom = e.target.value;
+        if (e.target.id === 'parcel-edit-return-custom') editStatusChoice.returnCustom = e.target.value;
+      });
+    }
     // بند 64: المسح جوه فورم التعديل بس (مش في صف شحناتي) — نفس تأكيد
     // المسح باسم الشحنة ومبلغها، وبيشيل الشحنة دي بس + أحداثها وتعييناتها
     var ped = $('#parcel-edit-delete');
