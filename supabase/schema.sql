@@ -239,6 +239,21 @@ create table if not exists app_settings (
   updated_at timestamptz not null default now()
 );
 
+-- ---------- العملاء المحفوظين ----------
+create table if not exists customers (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  phone text not null,
+  address text,
+  district text,
+  village text,
+  village_custom text,
+  governorate text default 'المنوفية',
+  created_by uuid references users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- ---------- Row Level Security ----------
 alter table users enable row level security;
 alter table parcels enable row level security;
@@ -249,6 +264,7 @@ alter table fuel_logs enable row level security;
 alter table trips enable row level security;
 alter table vehicle_settings enable row level security;
 alter table app_settings enable row level security;
+alter table customers enable row level security;
 
 -- TODO: شدّد السياسات دي قبل الاستخدام الحقيقي!
 -- السياسات اللي تحت مفتوحة للتجربة والتطوير بس (أي عميل يقدر
@@ -264,6 +280,7 @@ create policy "dev: allow all on fuel_logs"        on fuel_logs        for all u
 create policy "dev: allow all on trips"            on trips            for all using (true) with check (true);
 create policy "dev: allow all on vehicle_settings" on vehicle_settings for all using (true) with check (true);
 create policy "dev: allow all on app_settings" on app_settings for all using (true) with check (true);
+create policy "dev: allow all on customers" on customers for all using (true) with check (true);
 
 -- ترحيل لقاعدة موجودة أصلًا (نفّذ البلوك ده بس لو نفّذت نسخة قديمة من الملف):
 -- alter table parcels drop constraint if exists parcels_status_check;

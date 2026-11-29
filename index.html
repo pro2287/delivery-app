@@ -56,11 +56,11 @@
       <p class="muted">دخّل اسم المستخدم وكلمة السر بتوعك.</p>
       <form id="login-form" class="card" novalidate>
         <div>
-          <label for="login-username">اسم المستخدم</label>
+          <label for="login-username">اسم المستخدم <span class="req-star">*</span></label>
           <input type="text" id="login-username" name="username" autocomplete="username" required>
         </div>
         <div>
-          <label for="login-password">كلمة السر</label>
+          <label for="login-password">كلمة السر <span class="req-star">*</span></label>
           <input type="password" id="login-password" name="password" autocomplete="current-password" required>
         </div>
         <p id="login-msg" class="form-msg" role="status" aria-live="polite"></p>
@@ -85,16 +85,16 @@
       <p class="muted">3 حاجات بس: الاسم واسم المستخدم وكلمة السر. مفيش إيميل ولا أي حاجة تانية.</p>
       <form id="register-form" class="card" novalidate>
         <div>
-          <label for="r-name">الاسم</label>
+          <label for="r-name">الاسم <span class="req-star">*</span></label>
           <input type="text" id="r-name" name="name" required>
         </div>
         <div>
-          <label for="r-username">اسم المستخدم</label>
+          <label for="r-username">اسم المستخدم <span class="req-star">*</span></label>
           <input type="text" id="r-username" name="username" autocomplete="username" required>
           <p class="field-note">اسم المستخدم لازم يبقى مميز — لو متاخد، ضيف رقم جنبه. واللي هيظهر جوه التطبيق هو اسمك بس.</p>
         </div>
         <div>
-          <label for="r-password">كلمة السر</label>
+          <label for="r-password">كلمة السر <span class="req-star">*</span></label>
           <input type="password" id="r-password" name="password" autocomplete="new-password" required>
         </div>
         <p id="register-msg" class="form-msg" role="status" aria-live="polite"></p>
@@ -107,15 +107,24 @@
     <!-- ===== الصفحة الرئيسية: اللوجو + التاريخ فوق + إجماليات اليوم ===== -->
     <section class="screen" data-screen="home" id="screen-home" aria-label="الصفحة الرئيسية">
       <div class="home-hero">
+        <p class="home-user" id="dash-user-line">—</p>
         <img src="icon-512.png" alt="شعار مندوب" width="96" height="96" class="home-logo">
         <h2>🏠 الرئيسية</h2>
+        <button type="button" id="reminder-bell" class="bell-btn" aria-label="تنبيه آخر اليوم">🔔 <span id="reminder-count" class="bell-count" hidden>0</span></button>
         <p class="home-date" id="dash-date-line">—</p>
         <div class="home-date-row">
           <label for="dash-date">التاريخ</label>
-          <input type="date" id="dash-date" name="date">
+          <input type="date" id="dash-date" name="date" lang="ar">
         </div>
         <div class="stat-grid" id="dash-stats"></div>
         <div id="dash-money"></div>
+        <p id="reminder-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <div class="card">
+          <button type="button" class="btn btn-secondary btn-block" id="reminder-toggle-btn">🔔 فكّرني آخر اليوم</button>
+          <p class="muted">لو لسه فيه شحنات معلقة آخر اليوم، المنبّه يفكّرك.</p>
+          <button type="button" class="btn btn-block" id="backup-btn">💾 نسخة احتياطية</button>
+          <p class="muted">نزّل كل بياناتك (شحنات وعملاء وحسابات) في ملف على موبايلك. كده كده كل حاجة بتتسجل أونلاين لما يفتح نت، بس النسخة دي احتياطي معاك.</p>
+        </div>
       </div>
     </section>
 
@@ -126,7 +135,7 @@
       <div class="card">
         <div>
           <label for="ship-date">التاريخ</label>
-          <input type="date" id="ship-date" name="date">
+          <input type="date" id="ship-date" name="date" lang="ar">
         </div>
         <div class="stat-grid" id="ship-summary"></div>
         <button type="button" class="btn btn-block" data-goto="parcel-add">➕ أضف شحنات اليوم</button>
@@ -208,7 +217,7 @@
           </select>
         </div>
         <div>
-          <label for="p-center">المركز</label>
+          <label for="p-center">المركز <span class="req-star">*</span></label>
           <select id="p-center" name="center" required></select>
         </div>
         <div>
@@ -216,28 +225,25 @@
           <input type="search" id="p-village-search" name="village-search" placeholder="اكتب اسم القرية">
         </div>
         <div>
-          <label for="p-village">القرية</label>
+          <label for="p-village">القرية <span class="req-star">*</span></label>
           <select id="p-village" name="village" required></select>
         </div>
         <div id="p-village-custom-wrap" hidden>
-          <label for="p-village-custom">اكتب القرية بنفسك</label>
+          <label for="p-village-custom">اكتب القرية بنفسك <span class="req-star">*</span></label>
           <input type="text" id="p-village-custom" name="village-custom">
         </div>
         <div>
-          <label for="p-address">العنوان بالتفصيل</label>
+          <label for="p-address">العنوان بالتفصيل <span class="req-star">*</span></label>
           <textarea id="p-address" name="address" required></textarea>
         </div>
         <div>
-          <label for="p-landmark">العلامة المميزة</label>
-          <input type="text" id="p-landmark" name="landmark">
-        </div>
-        <div>
-          <label for="p-name">اسم المستلم</label>
+          <label for="p-name">اسم المستلم <span class="req-star">*</span></label>
           <input type="text" id="p-name" name="name" required>
         </div>
         <div>
           <label for="p-phone">رقم تليفونه</label>
           <input type="tel" id="p-phone" name="phone" inputmode="tel" dir="ltr" style="text-align:right">
+          <div id="p-customer-suggest" class="form-msg" role="status" aria-live="polite"></div>
         </div>
         <div>
           <label for="p-awb">رقم الشحنة (اختياري)</label>
@@ -245,31 +251,17 @@
         </div>
         <div class="row2">
           <div>
-            <label for="p-received-date">تاريخ الاستلام من الشركة</label>
-            <input type="date" id="p-received-date" name="received-date" required>
+            <label for="p-received-date">تاريخ الاستلام من الشركة <span class="req-star">*</span></label>
+            <input type="date" id="p-received-date" name="received-date" required lang="ar">
           </div>
           <div>
-            <label for="p-delivery-date">تاريخ التسليم للعميل</label>
-            <input type="date" id="p-delivery-date" name="delivery-date" required>
+            <label for="p-delivery-date">تاريخ التسليم للعميل <span class="req-star">*</span></label>
+            <input type="date" id="p-delivery-date" name="delivery-date" required lang="ar">
           </div>
         </div>
         <div>
-          <label for="p-total">إجمالي مبلغ الشحنة (جنيه)</label>
+          <label for="p-total">إجمالي مبلغ الشحنة (جنيه) <span class="req-star">*</span></label>
           <input type="number" id="p-total" name="total" min="0" step="1" inputmode="numeric" required>
-        </div>
-        <div>
-          <label for="p-fee">مقابل توصيل الشحنة (جنيه)</label>
-          <input type="number" id="p-fee" name="fee" min="0" step="1" inputmode="numeric">
-        </div>
-        <div class="row2">
-          <div>
-            <label for="p-lat">خط العرض (اختياري)</label>
-            <input type="number" id="p-lat" name="lat" step="0.000001" inputmode="decimal">
-          </div>
-          <div>
-            <label for="p-lng">خط الطول (اختياري)</label>
-            <input type="number" id="p-lng" name="lng" step="0.000001" inputmode="decimal">
-          </div>
         </div>
         <p id="parcel-msg" class="form-msg" role="status" aria-live="polite"></p>
         <button type="submit" class="btn btn-block">💾 احفظ الشحنة</button>
@@ -289,7 +281,7 @@
           <input type="number" id="pd-cod" name="cod-collected" min="0" step="1" inputmode="numeric" placeholder="0">
         </div>
         <div>
-          <label>سبب الرفض — اختار واحد (إجباري لو مرفوضة)</label>
+          <label>سبب الرفض — اختار واحد <span class="req-star">*</span> (إجباري لو مرفوضة)</label>
           <div class="reason-grid" id="pd-reason-grid" role="group" aria-label="سبب الرفض"></div>
           <div id="pd-reason-custom-wrap" hidden>
             <label for="pd-reason-custom">اكتب السبب بنفسك</label>
@@ -299,6 +291,26 @@
         <div>
           <label for="pd-note">ملاحظة (اختياري)</label>
           <input type="text" id="pd-note" name="note">
+        </div>
+        <div>
+          <label for="pd-reschedule-date">هتطلع بكرة ولا بتاريخ تاني؟ (تاريخ التأجيل)</label>
+          <input type="date" id="pd-reschedule-date" name="reschedule-date" lang="ar">
+        </div>
+        <div>
+          <label for="pd-return-reason">سبب الإرجاع للشركة (إجباري لو هترجعها)</label>
+          <select id="pd-return-reason" name="return-reason">
+            <option value="">— اختار السبب —</option>
+            <option value="no_answer">العميل ما ردّش</option>
+            <option value="refused_customer">العميل رفض الاستلام</option>
+            <option value="not_available">العميل مش موجود</option>
+            <option value="wrong_address">العنوان غلط أو ناقص</option>
+            <option value="damaged">المنتج مكسور أو تالف</option>
+            <option value="other">غير ذلك</option>
+          </select>
+        </div>
+        <div id="pd-return-custom-wrap" hidden>
+          <label for="pd-return-custom">اكتب السبب بنفسك</label>
+          <input type="text" id="pd-return-custom" name="return-custom">
         </div>
         <div>
           <label for="pd-photo">صورة إثبات التسليم (اختياري — بتتضغط وتتحفظ على موبايلك)</label>
@@ -374,16 +386,16 @@
       <p class="muted">أي حد يقدر يضيف حد تحته ويديله شغل. 3 حاجات بس: الاسم واسم المستخدم وكلمة السر — من غير إيميل ولا أي حاجة.</p>
       <form id="user-form" class="card" novalidate>
         <div>
-          <label for="u-name">الاسم</label>
+          <label for="u-name">الاسم <span class="req-star">*</span></label>
           <input type="text" id="u-name" name="name" required>
         </div>
         <div>
-          <label for="u-username">اسم المستخدم</label>
+          <label for="u-username">اسم المستخدم <span class="req-star">*</span></label>
           <input type="text" id="u-username" name="username" autocomplete="username" required>
           <p class="field-note">اسم المستخدم لازم يبقى مميز — لو متاخد، جرّب رقم جنبه زي omar2 أو omar10.</p>
         </div>
         <div>
-          <label for="u-password">كلمة السر</label>
+          <label for="u-password">كلمة السر <span class="req-star">*</span></label>
           <input type="password" id="u-password" name="password" autocomplete="new-password" required>
         </div>
         <p id="user-msg" class="form-msg" role="status" aria-live="polite"></p>
@@ -521,7 +533,7 @@
         </div>
         <input type="hidden" id="e-cat" name="cat" value="other">
         <div>
-          <label for="e-amount">المبلغ (جنيه)</label>
+          <label for="e-amount">المبلغ (جنيه) <span class="req-star">*</span></label>
           <input type="number" id="e-amount" name="amount" min="0" step="1" inputmode="numeric" placeholder="0" required>
         </div>
         <div>
@@ -529,8 +541,8 @@
           <input type="text" id="e-note" name="note">
         </div>
         <div>
-          <label for="e-date">التاريخ</label>
-          <input type="date" id="e-date" name="date" required>
+          <label for="e-date">التاريخ <span class="req-star">*</span></label>
+          <input type="date" id="e-date" name="date" required lang="ar">
         </div>
         <div>
           <label for="e-photo">صورة الإيصال (اختياري)</label>
@@ -570,7 +582,7 @@
             </select>
           </div>
           <div>
-            <label for="v-price">سعر اللتر (جنيه)</label>
+            <label for="v-price">سعر اللتر (جنيه) <span class="req-star">*</span></label>
             <input type="number" id="v-price" name="price" min="0" step="0.01" inputmode="decimal" required>
           </div>
         </div>
@@ -578,11 +590,6 @@
           <label for="v-kml">استهلاكك (كم/لتر)</label>
           <input type="number" id="v-kml" name="kml" min="0" step="0.1" inputmode="decimal" placeholder="موتوسيكل: 30 — عربية صغيرة: 15">
           <p class="field-note" id="v-kml-note"></p>
-        </div>
-        <div>
-          <label for="v-fee">مقابل التوصيل الافتراضي لكل طرد متسلم (جنيه)</label>
-          <input type="number" id="v-fee" name="fee" min="0" step="1" inputmode="numeric" placeholder="0">
-          <p class="field-note">مقابل التوصيل بيتحدد من المشغّل — مفيش سعر مخترع هنا. لو صفر، التقرير هيقولك «حدد مقابل توصيل الطرد».</p>
         </div>
         <h3>الإهلاك (الاهلاك) — قيمة المركبة بتقل وهي شغالة</h3>
         <p class="muted">الطريقة الأولى (لكل كم): (سعر الشراء − سعر البيع المتوقع) ÷ العمر المتوقع بالكيلومتر. لو مش عارف الأرقام دي، استخدم البديل الشهري تحت.</p>
@@ -626,7 +633,7 @@
         <div class="row2">
           <div>
             <label for="report-date">التاريخ</label>
-            <input type="date" id="report-date" name="date">
+            <input type="date" id="report-date" name="date" lang="ar">
           </div>
           <div id="report-month-wrap" hidden>
             <label for="report-month">الشهر</label>
@@ -654,11 +661,29 @@
     <!-- ===== شحناتي: كل شحناتي — رقم + اسم + تليفون + الحالة ===== -->
     <section class="screen" data-screen="my-parcels" id="screen-my-parcels" aria-label="شحناتي">
       <h2>📦 شحناتي</h2>
+      <div class="stat-grid" id="my-parcels-summary"></div>
+      <div>
+        <label for="my-parcels-search">🔍 ابحث في شحناتي</label>
+        <input type="search" id="my-parcels-search" name="search" placeholder="اسم العميل أو رقم تليفونه أو القرية">
+      </div>
+      <div class="chip-row" id="my-parcels-filter" role="group" aria-label="فلترة شحناتي">
+        <button type="button" class="chip" data-filter="all" aria-pressed="true">الكل</button>
+        <button type="button" class="chip" data-filter="delivered" aria-pressed="false">تم التسليم ✓</button>
+        <button type="button" class="chip" data-filter="pending" aria-pressed="false">معلقة ⏳</button>
+        <button type="button" class="chip" data-filter="rejected" aria-pressed="false">مرفوضة ✗</button>
+        <button type="button" class="chip" data-filter="rescheduled" aria-pressed="false">مؤجلة</button>
+      </div>
       <p class="muted" id="my-parcels-count"></p>
       <ul id="my-parcels-list" class="list"></ul>
       <p class="empty-state" id="my-parcels-empty">لسه مفيش شحنات — ضيف شحنة من تاب «إضافة شحنة».</p>
+    </section>
+
+    <!-- ===== رتّب لي رحلتي: التطبيق يرتّب أو رتّب لنفسك ===== -->
+    <section class="screen" data-screen="trip-order" id="screen-trip-order" aria-label="رتّب لي رحلتي">
+      <h2>🗺️ رتّب لي رحلتي</h2>
       <div class="card" id="trip-box">
         <h3>🗺️ رتّب لي رحلتي</h3>
+        <p class="muted">القايمة المرتبة شغالة أوفلاين — القرية والمركز والعنوان والتليفون مع كل خطوة. لينك جوجل مابس بيحتاج نت، وجوجل مابس نفسها مبتتخزنش أوفلاين جوه التطبيق.</p>
         <h3>🤖 التطبيق يرتّب</h3>
         <p class="muted">اختار مكانك الأول، وبعدين الاتجاه.</p>
         <div>
@@ -715,15 +740,68 @@
     <!-- ===== حسابي: تحليل المبالغ المستلمة لليوم ===== -->
     <section class="screen" data-screen="account" id="screen-account" aria-label="حسابي">
       <h2>💰 حسابي</h2>
+      <div class="account-date-big" id="account-date-big">—</div>
+      <div class="muted" style="text-align:center" id="account-date-long">—</div>
       <div class="card">
         <div>
-          <label for="account-date">التاريخ</label>
-          <input type="date" id="account-date" name="date">
+          <label for="account-date">اختار تاريخ تاني</label>
+          <input type="date" id="account-date" name="date" lang="ar">
         </div>
         <div id="account-output"></div>
       </div>
       <button type="button" class="btn btn-secondary btn-block" data-goto="reports">📊 التقارير الكاملة</button>
       <button type="button" class="btn btn-secondary btn-block" data-goto="settings">⚙️ الإعدادات</button>
+    </section>
+
+    <!-- ===== تقرير: يوم واحد أو من فترة لـ فترة + تنزيل ===== -->
+    <section class="screen" data-screen="report" id="screen-report" aria-label="تقرير">
+      <h2>📊 تقرير</h2>
+      <div class="card">
+        <div class="chip-row" id="report2-mode" role="group" aria-label="نوع التقرير">
+          <button type="button" class="chip" data-mode="day" aria-pressed="true">📅 يوم واحد</button>
+          <button type="button" class="chip" data-mode="range" aria-pressed="false">🗓️ من فترة لـ فترة</button>
+        </div>
+        <div id="report2-day-wrap">
+          <label for="report2-date">اختار اليوم</label>
+          <input type="date" id="report2-date" name="date" lang="ar">
+        </div>
+        <div id="report2-range-wrap" hidden>
+          <div class="row2">
+            <div>
+              <label for="report2-from">من يوم</label>
+              <input type="date" id="report2-from" name="from" lang="ar">
+            </div>
+            <div>
+              <label for="report2-to">إلى يوم</label>
+              <input type="date" id="report2-to" name="to" lang="ar">
+            </div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-block" id="report2-run-btn">📊 اعرض التقرير</button>
+      </div>
+      <div id="report2-output"></div>
+      <div class="card" id="report2-download" hidden>
+        <h3>⬇️ تنزيل تقرير</h3>
+        <p class="muted">نزّل التقرير على موبايلك وابعتها انت بنفسك على واتساب.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-block" id="report2-pdf-btn">📄 PDF</button>
+          <button type="button" class="btn btn-secondary btn-block" id="report2-img-btn">🖼️ صورة</button>
+        </div>
+        <p id="report2-dl-msg" class="form-msg" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <!-- ===== عملاء: العملاء المحفوظين ===== -->
+    <section class="screen" data-screen="customers" id="screen-customers" aria-label="عملاء">
+      <h2>👥 عملاء</h2>
+      <p class="muted">كل عميل سجّلته مرة بيتحفظ هنا — ولما تكتب تليفونه في «إضافة شحنة» بيظهر لك على طول وتختاره.</p>
+      <div>
+        <label for="customers-search">🔍 ابحث عن عميل</label>
+        <input type="search" id="customers-search" name="search" placeholder="اسم العميل أو رقم تليفونه">
+      </div>
+      <p class="muted" id="customers-count"></p>
+      <ul id="customers-list" class="list"></ul>
+      <p class="empty-state" id="customers-empty">لسه مفيش عملاء محفوظين — سجّل شحنة وهيتحفظ العميل لوحده.</p>
     </section>
 
     <!-- ===== admin: المستخدمين + تحليل كل مندوب + تعديل الواجهة ===== -->
@@ -761,15 +839,15 @@
         <p class="muted">غيّر كلمة السر بتاعتك بنفسك في أي وقت.</p>
         <form id="password-form" novalidate>
           <div>
-            <label for="pw-current">كلمة السر الحالية</label>
+            <label for="pw-current">كلمة السر الحالية <span class="req-star">*</span></label>
             <input type="password" id="pw-current" name="current" autocomplete="current-password" required>
           </div>
           <div>
-            <label for="pw-new">كلمة السر الجديدة</label>
+            <label for="pw-new">كلمة السر الجديدة <span class="req-star">*</span></label>
             <input type="password" id="pw-new" name="new" autocomplete="new-password" required>
           </div>
           <div>
-            <label for="pw-confirm">أكّد كلمة السر الجديدة</label>
+            <label for="pw-confirm">أكّد كلمة السر الجديدة <span class="req-star">*</span></label>
             <input type="password" id="pw-confirm" name="confirm" autocomplete="new-password" required>
           </div>
           <p id="password-msg" class="form-msg" role="status" aria-live="polite"></p>
@@ -799,7 +877,10 @@
     <button type="button" data-goto="home" class="active" aria-label="الصفحة الرئيسية"><span class="ico">🏠</span>الرئيسية</button>
     <button type="button" data-goto="parcel-add" id="nav-parcel-add" aria-label="إضافة شحنة"><span class="ico">➕</span>إضافة شحنة</button>
     <button type="button" data-goto="my-parcels" aria-label="شحناتي"><span class="ico">📦</span>شحناتي</button>
+    <button type="button" data-goto="trip-order" aria-label="رتّب لي رحلتي"><span class="ico">🗺️</span>رحلتي</button>
     <button type="button" data-goto="account" aria-label="حسابي"><span class="ico">💰</span>حسابي</button>
+    <button type="button" data-goto="report" aria-label="تقرير"><span class="ico">📊</span>تقرير</button>
+    <button type="button" data-goto="customers" aria-label="عملاء"><span class="ico">👥</span>عملاء</button>
     <button type="button" data-goto="admin" id="nav-admin" aria-label="admin" hidden><span class="ico">🛡️</span>admin</button>
   </nav>
 

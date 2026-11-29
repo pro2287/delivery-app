@@ -66,6 +66,13 @@
     var d = new Date(iso + 'T00:00:00');
     return isNaN(d.getTime()) ? iso : d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' });
   }
+  /* التاريخ بصيغة يوم/شهر/سنة (29/11/2026) — زي ما المستخدم عايزها بالظبط */
+  function fmtDateDMY(iso) {
+    if (!iso) return '';
+    var p = String(iso).slice(0, 10).split('-');
+    if (p.length !== 3) return iso;
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
   function niceTime(ts) {
     var d = new Date(ts);
     return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
@@ -120,8 +127,8 @@
      (نفس نمط محصولي، مخازن مختلفة)
      ============================================================ */
   var DB_NAME = 'delivery-courier';
-  var DB_VERSION = 2;
-  var STORES = ['users', 'parcels', 'assignments', 'events', 'expenses', 'fuel', 'trips', 'settings', 'outbox'];
+  var DB_VERSION = 3; // v3: +مخزن customers (عملاء محفوظين)
+  var STORES = ['users', 'parcels', 'assignments', 'events', 'expenses', 'fuel', 'trips', 'settings', 'outbox', 'customers'];
   var LS_PREFIX = 'dc_ls_';
   var SESSION_KEY = 'dc_session_user_id';
 
@@ -312,6 +319,22 @@
     if (found) return found.label;
     return FAILURE_LABEL[key] || key; // توافق مع أحداث قديمة
   }
+  /* أسباب إرجاع الشحنة للشركة — نفس نمط أسباب الرفض + "العميل ما ردّش" */
+  var RETURN_REASONS = [
+    { key: 'no_answer', label: 'العميل ما ردّش' },
+    { key: 'refused_customer', label: 'العميل رفض الاستلام' },
+    { key: 'not_available', label: 'العميل مش موجود' },
+    { key: 'wrong_address', label: 'العنوان غلط أو ناقص' },
+    { key: 'damaged', label: 'المنتج مكسور أو تالف' }
+  ];
+  function returnLabel(key, custom) {
+    if (!key) return '';
+    if (key === 'other') return 'غير ذلك' + (custom ? ' — ' + custom : '');
+    var found = null;
+    RETURN_REASONS.forEach(function (r) { if (r.key === key) found = r; });
+    if (found) return found.label;
+    return rejectionLabel(key, custom);
+  }
   function parcelDay(p) {
     return p.delivery_date || (p.created_at || '').slice(0, 10);
   }
@@ -352,6 +375,312 @@
     if (!p) return '';
     if (p.village === 'other') return p.village_custom || 'قرية تانية';
     return p.village || p.district || '';
+  }
+
+  /* ---------- عملاء محفوظين: بيتسجلوا لوحدهم من الشحنات ----------
+     لما تسجّل عميل مرة (اسم + تليفون + عنوان) بيتحفظ، ولما تكتب
+     تليفونه تاني في "إضافة شحنة" بيظهر لك وتختاره على طول. */
+  var prefillCustomer = null;
+  var customersSearch = '';
+  function upsertCustomer(c) {
+    var phone = normalizePhone(c.phone || '');
+    if (!phone) return Promise.resolve(null);
+    return dbGetAll('customers').then(function (all) {
+      var found = null;
+      all.forEach(function (x) { if (normalizePhone(x.phone) === phone) found = x; });
+      if (found) {
+        found.name = c.name || found.name;
+        found.address = c.address || found.address;
+        found.district = c.district || found.district;
+        found.village = c.village || found.village;
+        found.village_custom = c.village_custom || found.village_custom;
+        found.updated_at = new Date().toISOString();
+        return saveRecord('customers', found);
+      }
+      return saveRecord('customers', {
+        id: uid(), name: c.name || '', phone: phone,
+        address: c.address || '', district: c.district || '', village: c.village || '', village_custom: c.village_custom || '',
+        governorate: 'المنوفية', created_by: currentUser ? currentUser.id : null,
+        created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+      });
+    });
+  }
+  function findCustomersByPhone(q) {
+    var nq = normalizePhone(q || '');
+    if (!nq) return Promise.resolve([]);
+    return dbGetAll('customers').then(function (all) {
+      return all.filter(function (c) { var p = normalizePhone(c.phone); return p && (p === nq || p.indexOf(nq) === 0 || nq.indexOf(p) === 0); });
+    });
+  }
+  function fillParcelFormFromCustomer(c) {
+    if (!c) return;
+    var nm = $('#p-name'); if (nm) nm.value = c.name || '';
+    var ad = $('#p-address'); if (ad) ad.value = c.address || '';
+    var cs = $('#p-center');
+    if (cs && c.district) { cs.value = c.district; cs.dispatchEvent(new Event('change')); }
+    var vs = $('#p-village');
+    if (vs) {
+      if (c.village === 'other') {
+        vs.value = 'other';
+        var w = $('#p-village-custom-wrap'); if (w) w.hidden = false;
+        var vc = $('#p-village-custom'); if (vc) vc.value = c.village_custom || '';
+      } else if (c.village) {
+        fillVillageOptions(vs, c.district, '');
+        vs.value = c.village;
+      }
+    }
+  }
+  function renderCustomers() {
+    if (!currentUser) return;
+    Promise.all([dbGetAll('users'), dbGetAll('customers'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], customers = all[1], parcels = all[2];
+      var ids = visibleUserIds(currentUser, users);
+      var list = customers.filter(function (c) { return !c.created_by || ids.indexOf(c.created_by) !== -1; });
+      list.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'ar'); });
+      var q = customersSearch;
+      if (q) list = list.filter(function (c) { return normalizeUsername([c.name, c.phone, c.address, villageLabel(c)].filter(Boolean).join(' ')).indexOf(normalizeUsername(q)) !== -1; });
+      var countEl = $('#customers-count');
+      if (countEl) countEl.textContent = 'عندك ' + customers.length + ' عميل محفوظ.';
+      var ul = $('#customers-list');
+      ul.innerHTML = list.map(function (c) {
+        var cnt = parcels.filter(function (p) { return normalizePhone(p.recipient_phone) === normalizePhone(c.phone); }).length;
+        return '<li data-customer-id="' + c.id + '" style="cursor:pointer">' +
+          '<div class="title">' + esc(c.name || '—') + '</div>' +
+          '<div class="meta">📞 ' + esc(c.phone || '—') + ' • ' + cnt + ' شحنة</div>' +
+          '<div class="meta">' + esc(villageLabel(c) + (c.district ? ' — ' + c.district : '')) + '</div>' +
+          '<div class="meta">' + esc(c.address || '') + '</div></li>';
+      }).join('');
+      $('#customers-empty').style.display = list.length ? 'none' : '';
+      $$('#customers-list [data-customer-id]').forEach(function (li) {
+        li.addEventListener('click', function () {
+          var c = null; customers.forEach(function (x) { if (x.id === li.dataset.customerId) c = x; });
+          if (!c) return;
+          prefillCustomer = c;
+          showScreen('parcel-add');
+        });
+      });
+    });
+  }
+
+  /* ---------- تقرير (تاب جديد): يوم واحد أو من فترة لـ فترة + تنزيل ---------- */
+  var report2Mode = 'day';
+  var lastReport2Text = '';
+  var lastReport2Html = '';
+  function runReportTab() {
+    if (!currentUser) return;
+    var fromISO, toISO;
+    if (report2Mode === 'range') {
+      fromISO = $('#report2-from').value || todayISO();
+      toISO = $('#report2-to').value || fromISO;
+      if (fromISO > toISO) { var t = fromISO; fromISO = toISO; toISO = t; }
+    } else {
+      fromISO = toISO = $('#report2-date').value || todayISO();
+    }
+    var out = $('#report2-output');
+    Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
+      var users = all[0], parcels = all[1], events = all[2];
+      var mine = visibleParcels(currentUser, users, parcels);
+      var list = mine.filter(function (p) { var d = parcelDay(p); return d >= fromISO && d <= toISO; });
+      function sum(arr) { var t = 0; arr.forEach(function (p) { t += totalOf(p); }); return t; }
+      function names(arr) { return arr.map(function (p) { return p.recipient_name; }); }
+      var delivered = list.filter(function (p) { return p.status === 'delivered'; });
+      var rejected = list.filter(function (p) { return p.status === 'rejected'; });
+      var rescheduled = list.filter(function (p) { return p.status === 'rescheduled'; });
+      var pending = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      var returned = list.filter(function (p) { return p.status === 'returned'; });
+      var collected = 0;
+      events.forEach(function (e) {
+        if (e.status === 'delivered' && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO &&
+            mine.some(function (p) { return p.id === e.parcel_id; })) collected += num(e.cod_collected);
+      });
+      var byReason = {};
+      rejected.forEach(function (p) { var k = p.rejection_reason || p.failure_reason || 'other'; byReason[k] = (byReason[k] || 0) + 1; });
+      var byReturnReason = {};
+      returned.forEach(function (p) { var k = p.return_reason || 'other'; byReturnReason[k] = (byReturnReason[k] || 0) + 1; });
+      var label = fromISO === toISO ? 'يوم ' + fmtDateDMY(fromISO) : 'من ' + fmtDateDMY(fromISO) + ' إلى ' + fmtDateDMY(toISO);
+      var teamIds = visibleUserIds(currentUser, users);
+      var perCourier = teamIds.map(function (uid) {
+        var u = null; users.forEach(function (x) { if (x.id === uid) u = x; });
+        if (!u) return null;
+        var up = list.filter(function (p) { return p.assigned_to === uid || p.created_by === uid || p.handed_to === uid; });
+        var uDel = up.filter(function (p) { return p.status === 'delivered'; });
+        var uRej = up.filter(function (p) { return p.status === 'rejected'; });
+        var uRet = up.filter(function (p) { return p.status === 'returned'; });
+        return { user: u, received: up.length, delivered: uDel.length, rejected: uRej.length, returned: uRet.length, amount: sum(up), deliveredAmount: sum(uDel) };
+      }).filter(Boolean);
+      function nameList(arr) {
+        if (!arr.length) return '—';
+        var ns = names(arr);
+        return esc(ns.slice(0, 100).join('، ')) + (ns.length > 100 ? '… (+' + (ns.length - 100) + ' تانيين)' : '');
+      }
+      var html = '<div class="card"><h3>📊 تقرير — ' + esc(label) + '</h3>' +
+        '<div class="stat-grid">' +
+        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة مستلمة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(sum(list)) + '</div><div class="lbl">جنيه إجمالي المبالغ</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلمت ✓</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(sum(delivered)) + '</div><div class="lbl">جنيه اتسلم</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">اترفضت ✗</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجلت</div></div>' +
+        '<div class="stat amber"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(returned.length) + '</div><div class="lbl">رجعت للشركة</div></div>' +
+        '</div>' +
+        '<div class="kv"><span>إجمالي المبلغ المستلم</span><b>' + fmt(sum(delivered)) + ' جنيه</b></div>' +
+        (collected !== sum(delivered) ? '<div class="kv"><span>المسجّل كمتحصّل فعلًا</span><b>' + fmt(collected) + ' جنيه</b></div>' : '') +
+        '<div class="report-section"><h3>✅ اللي اتسلموا (' + delivered.length + ')</h3><p>' + nameList(delivered) + '</p></div>' +
+        '<div class="report-section"><h3>❌ اللي اترفضوا (' + rejected.length + ')</h3><p>' + nameList(rejected) + '</p>' +
+        (Object.keys(byReason).length ? Object.keys(byReason).map(function (k) { return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' شحنة</b></div>'; }).join('') : '') + '</div>' +
+        '<div class="report-section"><h3>🕐 اللي اتأجلوا (' + rescheduled.length + ')</h3><p>' + nameList(rescheduled) + '</p></div>' +
+        '<div class="report-section"><h3>↩️ اللي رجعوا للشركة (' + returned.length + ')</h3><p>' + nameList(returned) + '</p>' +
+        (Object.keys(byReturnReason).length ? Object.keys(byReturnReason).map(function (k) { return '<div class="kv"><span>' + esc(returnLabel(k, '')) + '</span><b>' + byReturnReason[k] + ' شحنة</b></div>'; }).join('') : '') + '</div>' +
+        '<div class="report-section"><h3>⏳ اللي لسه معلقين (' + pending.length + ')</h3><p>' + nameList(pending) + '</p></div>' +
+        '<div class="report-section"><h3>👥 لكل مندوب</h3>' +
+        (perCourier.map(function (r) {
+          return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + ' — استلم ' + r.received + ' • سلّم ' + r.delivered + ' (' + fmt(r.deliveredAmount) + ' جنيه) • اترفض ' + r.rejected + ' • رجع ' + r.returned + '</span><b>' + fmt(r.amount) + ' جنيه</b></div>';
+        }).join('') || '<p class="muted">مفيش بيانات.</p>') + '</div></div>';
+      out.innerHTML = html;
+      lastReport2Html = html;
+      lastReport2Text = 'تقرير مندوب — ' + label + '\n' +
+        'شحنة مستلمة: ' + list.length + ' بإجمالي ' + fmt(sum(list)) + ' جنيه\n' +
+        'اتسلم: ' + delivered.length + ' (' + fmt(sum(delivered)) + ' جنيه) — ' + names(delivered).join('، ') + '\n' +
+        'اترفض: ' + rejected.length + ' — ' + names(rejected).join('، ') + '\n' +
+        'اتأجل: ' + rescheduled.length + ' — ' + names(rescheduled).join('، ') + '\n' +
+        'رجع للشركة: ' + returned.length + ' — ' + names(returned).join('، ') + '\n' +
+        'معلق: ' + pending.length + ' — ' + names(pending).join('، ') + '\n' +
+        'إجمالي المبلغ المستلم: ' + fmt(sum(delivered)) + ' جنيه';
+      var dl = $('#report2-download'); if (dl) dl.hidden = false;
+    });
+  }
+  function renderReportTab() {
+    var d = $('#report2-date'); if (d && !d.value) d.value = todayISO();
+    var f = $('#report2-from'); if (f && !f.value) f.value = todayISO();
+    var t = $('#report2-to'); if (t && !t.value) t.value = todayISO();
+    runReportTab();
+  }
+
+  /* ---------- تنزيل التقرير: PDF (طباعة) أو صورة — أوفلاين، من غير مكتبات ---------- */
+  function downloadReportPDF() {
+    var msg = $('#report2-dl-msg');
+    if (!lastReport2Text) { if (msg) { msg.textContent = 'اعرض التقرير الأول.'; msg.className = 'form-msg err'; } return; }
+    var html = '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير مندوب</title>' +
+      '<style>body{font-family:Tahoma,Arial,sans-serif;padding:24px;color:#111}h1{font-size:22px}h3{font-size:17px;margin:14px 0 4px}p{line-height:1.9;font-size:15px}.kv{display:flex;justify-content:space-between;border-bottom:1px dashed #999;padding:4px 0}</style></head><body>' +
+      '<h1>📊 تقرير مندوب</h1>' + lastReport2Html + '</body></html>';
+    var w = null;
+    try { w = window.open('', '_blank'); } catch (e) { w = null; }
+    if (w && w.document) {
+      w.document.write(html); w.document.close();
+      if (w.focus) w.focus();
+      setTimeout(function () { try { w.print(); } catch (e) {} }, 300);
+      if (msg) { msg.textContent = '✅ اتفتحت نافذة الطباعة — اختار "حفظ كـ PDF" وابعتها على واتساب.'; msg.className = 'form-msg ok'; }
+    } else {
+      if (msg) { msg.textContent = 'المتصفح منع فتح نافذة الطباعة — فعّل النوافذ المنبثقة وحاول تاني.'; msg.className = 'form-msg err'; }
+    }
+  }
+  function downloadReportImage() {
+    var msg = $('#report2-dl-msg');
+    if (!lastReport2Text) { if (msg) { msg.textContent = 'اعرض التقرير الأول.'; msg.className = 'form-msg err'; } return; }
+    var canvas = document.createElement('canvas');
+    var ctx = null;
+    try { ctx = canvas.getContext('2d'); } catch (e) { ctx = null; }
+    if (!ctx) { if (msg) { msg.textContent = 'تصدير الصورة مش مدعوم في المتصفح ده — جرّب من الموبايل.'; msg.className = 'form-msg err'; } return; }
+    var lines = [];
+    lastReport2Text.split('\n').forEach(function (ln) {
+      var words = String(ln).split(' ');
+      var cur = '';
+      words.forEach(function (wd) {
+        var test = cur ? cur + ' ' + wd : wd;
+        if (ctx.measureText(test).width > 1080 - 96 && cur) { lines.push(cur); cur = wd; } else { cur = test; }
+      });
+      lines.push(cur);
+    });
+    var W = 1080, pad = 48, lineH = 52, titleH = 100;
+    canvas.width = W; canvas.height = titleH + lines.length * lineH + pad;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, W, 10);
+    ctx.fillStyle = '#111111'; ctx.font = 'bold 40px Tahoma, Arial'; ctx.textAlign = 'right'; ctx.direction = 'rtl';
+    ctx.fillText('تقرير مندوب', W - pad, 70);
+    ctx.font = '28px Tahoma, Arial';
+    lines.forEach(function (ln, i) { ctx.fillText(ln, W - pad, titleH + i * lineH); });
+    var url = '';
+    try { url = canvas.toDataURL('image/png'); } catch (e) { url = ''; }
+    if (!url) { if (msg) { msg.textContent = 'مقدرتش أعمل الصورة — جرّب من الموبايل.'; msg.className = 'form-msg err'; } return; }
+    var a = document.createElement('a');
+    a.href = url; a.download = 'تقرير-مندوب-' + todayISO() + '.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    if (msg) { msg.textContent = '✅ الصورة اتنزّلت — ابعتها على واتساب.'; msg.className = 'form-msg ok'; }
+  }
+
+  /* ---------- تنبيه آخر اليوم + نسخة احتياطية (الرئيسية) ---------- */
+  function getReminderOn() {
+    return dbGet('settings', 'reminder_on').then(function (rec) { return !!(rec && rec.value === '1'); });
+  }
+  function setReminderOn(on) {
+    return dbPut('settings', { id: 'reminder_on', key: 'reminder_on', value: on ? '1' : '0', updated_at: new Date().toISOString() });
+  }
+  function todaysPendingCount() {
+    if (!currentUser) return Promise.resolve(0);
+    return Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
+      var mine = visibleParcels(currentUser, all[0], all[1]);
+      var today = todayISO();
+      return mine.filter(function (p) { return (p.status === 'pending' || p.status === 'assigned') && parcelDay(p) === today; }).length;
+    });
+  }
+  function updateReminderBell() {
+    if (!currentUser) return Promise.resolve();
+    return todaysPendingCount().then(function (n) {
+      var bell = $('#reminder-bell'), c = $('#reminder-count');
+      if (bell) bell.setAttribute('aria-label', n ? ('تنبيه آخر اليوم — لسه معلّق ' + n + ' شحنة') : 'تنبيه آخر اليوم');
+      if (c) { c.textContent = fmtInt(n); c.hidden = !n; }
+    });
+  }
+  function checkEndOfDayReminder() {
+    if (!currentUser) return;
+    if (typeof Notification === 'undefined') return;
+    getReminderOn().then(function (on) {
+      if (!on || Notification.permission !== 'granted') return;
+      var now = new Date();
+      if (now.getHours() < 18) return;
+      var today = todayISO();
+      dbGet('settings', 'reminder_last').then(function (rec) {
+        if (rec && rec.value === today) return;
+        todaysPendingCount().then(function (n) {
+          if (!n) return;
+          try { new Notification('مندوب — لسه عندك شحنات معلقة', { body: 'لسه معلّق ' + n + ' شحنة النهاردة — خلّصهم قبل ما اليوم يخلص.', tag: 'mandoub-eod' }); } catch (e) {}
+          dbPut('settings', { id: 'reminder_last', key: 'reminder_last', value: today, updated_at: new Date().toISOString() });
+        });
+      });
+    });
+  }
+  function buildBackupData() {
+    return Promise.all(STORES.map(function (s) { return dbGetAll(s); })).then(function (all) {
+      var out = { app: 'مندوب', version: 1, exported_at: new Date().toISOString(), stores: {} };
+      STORES.forEach(function (s, i) { out.stores[s] = all[i]; });
+      return out;
+    });
+  }
+  function downloadBackup() {
+    return buildBackupData().then(function (data) {
+      var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      var url = null;
+      try { url = (window.URL && URL.createObjectURL) ? URL.createObjectURL(blob) : null; } catch (e) { url = null; }
+      if (!url) { alert('التنزيل مش مدعوم في المتصفح ده — جرّب من الموبايل.'); return false; }
+      var a = document.createElement('a');
+      a.href = url; a.download = 'mandoub-backup-' + todayISO() + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 5000);
+      return true;
+    });
+  }
+
+  /* نجمة حمرا جنب الحقول الإجباري — بتتضاف تلقائي لأي label مربوط بحقل required */
+  function markRequiredStars() {
+    $$('label[for]').forEach(function (lb) {
+      var el = document.getElementById(lb.getAttribute('for'));
+      if (el && el.required && !lb.querySelector('.req-star')) {
+        var sp = document.createElement('span');
+        sp.className = 'req-star'; sp.textContent = ' *';
+        lb.appendChild(sp);
+      }
+    });
   }
 
   /* ---------- شجرة المستخدمين: مين يشوف مين ----------
@@ -541,7 +870,7 @@
       name = 'home';
     }
     // من غير دخول: الصفحة الرئيسية والتسجيل وإنشاء الحساب بس
-    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin'].indexOf(name) !== -1) {
+    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin', 'trip-order', 'report', 'customers'].indexOf(name) !== -1) {
       name = 'landing';
     }
     currentScreen = name;
@@ -556,7 +885,10 @@
     window.scrollTo(0, 0);
     stopScan();
     if (name === 'home') renderDashboard();
-    if (name === 'my-parcels') { renderMyParcels(); initTripBox(); }
+    if (name === 'my-parcels') renderMyParcels();
+    if (name === 'trip-order') { initTripBox(); renderManualTrip(); }
+    if (name === 'report') renderReportTab();
+    if (name === 'customers') renderCustomers();
     if (name === 'account') renderAccount();
     if (name === 'admin') renderAdmin();
     if (name === 'shipments') renderShipments();
@@ -576,6 +908,7 @@
     if (name === 'reports') renderReports();
     if (name === 'settings') renderSettings();
     if (name === 'scan') renderScan();
+    markRequiredStars();
   }
 
   document.addEventListener('click', function (e) {
@@ -612,6 +945,7 @@
     fuel: ['id', 'user_id', 'litres', 'amount', 'price_per_litre', 'odometer_km', 'fuel_type', 'logged_at'],
     trips: ['id', 'user_id', 'vehicle_type', 'started_at', 'ended_at', 'distance_km', 'distance_source', 'odometer_start', 'odometer_end', 'created_at'],
     vehicle_settings: ['user_id', 'vehicle_type', 'fuel_type', 'fuel_price_per_litre', 'km_per_litre', 'purchase_price', 'resale_value', 'lifetime_km', 'monthly_depreciation', 'fee_per_parcel', 'updated_at'],
+    customers: ['id', 'name', 'phone', 'address', 'district', 'village', 'village_custom', 'governorate', 'created_by', 'created_at', 'updated_at'],
     app_settings: ['key', 'value', 'updated_at']
   };
   // delivery_events هو اسم الجدول في السحابة، و events هو اسم المخزن المحلي
@@ -628,16 +962,21 @@
     if (table === 'vehicle_settings' && !out.user_id && record.user_id) out.user_id = record.user_id;
     return out;
   }
+  /* الشارة بتعكس الواقع بس: من غير Supabase مفيش مزامنة أصلًا، فالعدد
+     اللي في الـ outbox (حساب الأدمن اللي بيتعمل لوحده لوحده + إعدادات
+     الواجهة) مش "حاجات مستنية" من المستخدم — فمبنعرضش عدد وهمي.
+     العدد الحقيقي بيظهر بس لما Supabase يتوصل. */
   function updateSyncBadge() {
     var badge = $('#sync-status');
     if (!badge) return Promise.resolve();
     return dbGetAll('outbox').then(function (items) {
       var pending = items.length;
+      var configured = supabaseConfigured();
       if (!navigator.onLine) {
-        badge.textContent = pending ? ('أوفلاين • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'أوفلاين';
+        badge.textContent = (configured && pending) ? ('أوفلاين • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'أوفلاين';
         badge.dataset.state = 'offline';
-      } else if (!supabaseConfigured()) {
-        badge.textContent = pending ? ('وضع محلي • ' + fmtInt(pending) + ' محفوظة') : 'وضع محلي';
+      } else if (!configured) {
+        badge.textContent = 'وضع محلي';
         badge.dataset.state = 'local';
       } else {
         badge.textContent = pending ? ('متصل • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'متصل ✓';
@@ -698,6 +1037,8 @@
   setInterval(function () {
     if (navigator.onLine && supabaseConfigured()) syncOutbox({ silent: true });
   }, 60000);
+  // تنبيه آخر اليوم: فحص كل نص ساعة
+  setInterval(checkEndOfDayReminder, 30 * 60 * 1000);
 
   /* ---------- تثبيت PWA + Service Worker + فحص التحديثات ----------
      التطبيق بيفحص وجود نسخة جديدة على كل فتحة وكل 5 دقائق. لو فيه
@@ -807,7 +1148,7 @@
     return loadUiText().then(function () {
       return ensureMainAdmin().then(function (users) {
         return loadCurrentUser().then(function (me) {
-          if (me) { showScreen('home'); updateSyncBadge(); return; }
+          if (me) { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); return; }
           // مش مسجّل دخول: الصفحة الرئيسية (الاسم + رسمة + زرارين بس)
           showScreen('landing'); updateSyncBadge();
         });
@@ -957,6 +1298,20 @@
             }
             return chain2;
           }).then(function () {
+            // العملاء المحفوظين من الشحنات التجريبية
+            return dbGetAll('parcels').then(function (ps) {
+              var seen = {};
+              var chain3 = Promise.resolve();
+              ps.forEach(function (p) {
+                var ph = normalizePhone(p.recipient_phone || '');
+                if (ph && !seen[ph]) {
+                  seen[ph] = true;
+                  chain3 = chain3.then(function () { return upsertCustomer({ name: p.recipient_name, phone: ph, address: p.address, district: p.district, village: p.village, village_custom: p.village_custom }); });
+                }
+              });
+              return chain3;
+            });
+          }).then(function () {
             setSessionId(islam.id); currentUser = islam;
             alert('البيانات التجريبية جاهزة ✅\n\nدخول الأدمن: ESLAM / 2287\nدخول عمر: omar / omar123\nدخول محمد: mohamed / mohamed123\n\nفيه 20 طرد: 10 لعمر و10 لمحمد، و3 من طرود عمر متعلمين "اتسلم".');
             showScreen('home');
@@ -980,10 +1335,9 @@
     var d = $('#dash-date');
     if (d) { if (!d.value) d.value = dashDate; dashDate = d.value; shipmentsDate = dashDate; }
     var line = $('#dash-date-line');
-    if (line) {
-      var dd = new Date(dashDate + 'T00:00:00');
-      line.textContent = '📅 اليوم: ' + dd.getDate() + '/' + (dd.getMonth() + 1) + '/' + dd.getFullYear() + ' — ' + niceDate(dashDate);
-    }
+    if (line) line.textContent = '📅 اليوم: ' + fmtDateDMY(dashDate) + ' — ' + niceDate(dashDate);
+    var uline = $('#dash-user-line');
+    if (uline) uline.textContent = '👤 ' + (currentUser.display_name || currentUser.username || '');
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
       if (token !== dashRenderToken) return; // رسم أحدث بدأ — متكتبش فوقه
       var users = all[0], parcels = all[1], events = all[2];
@@ -1003,9 +1357,6 @@
         if (e.status === 'delivered' && (e.event_at || '').slice(0, 10) === dashDate &&
             mine.some(function (p) { return p.id === e.parcel_id; })) collected += num(e.cod_collected);
       });
-      // مقابل التوصيل: عن اللي اتسلم فعلًا في اليوم ده
-      var feesDelivered = 0;
-      delivered.forEach(function (p) { feesDelivered += num(p.fee); });
       var stats = $('#dash-stats');
       if (stats) stats.innerHTML =
         '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة مسجلة</div></div>' +
@@ -1018,11 +1369,12 @@
       if (money) money.innerHTML =
         '<div class="kv"><span>المفروض تستلم النهاردة</span><b>' + fmt(toCollect) + ' جنيه</b></div>' +
         '<div class="kv"><span>اتحصّل فعلًا من العملاء</span><b>' + fmt(collected) + ' جنيه</b></div>' +
-        '<div class="kv"><span>مقابل التوصيل عن اللي اتسلم (' + delivered.length + ' شحنة)</span><b>' + fmt(feesDelivered) + ' جنيه</b></div>' +
         '<div class="kv"><span>رجّع للشركة</span><b>' + fmtInt(returned.length) + ' شحنة</b></div>' +
         (pending.length
           ? '<p class="note">لسه معلّق <b>' + pending.length + ' شحنة</b> — افتح «شحناتي» وعلّم عليها.</p>'
           : (list.length ? '<p class="note ok">✅ كل شحنات اليوم ده مخلصة.</p>' : '<p class="muted">مفيش شحنات في التاريخ ده.</p>'));
+      updateReminderBell();
+      getReminderOn().then(function (on) { var t = $('#reminder-toggle-btn'); if (t) t.textContent = on ? '🔔 التنبيه شغال — دوس عشان توقفه' : '🔔 فكّرني آخر اليوم'; });
     });
   }
 
@@ -1066,6 +1418,35 @@
        مرفوضة (سبب إجباري من الـ 5 أسباب + غير ذلك) / تأجيل لبكرة / إرجاع.
      - المرفوضة: سبب الرفض + مصيرها (لسه معلّقة لحد ما ترجع الشركة). */
   var pendingReject = {}; // parcelId -> { reason, custom }
+  var pendingReturn = {}; // parcelId -> { open, reason, custom }
+  var pendingPostpone = {}; // parcelId -> { open, choice, date }
+  /* صندوق سبب الإرجاع للشركة (في المعلّق): أسباب شائعة + غير ذلك */
+  function returnBoxHtml(p, st) {
+    var reasonBtns = RETURN_REASONS.map(function (r) {
+      return '<button type="button" class="reason-btn" data-pending-return-reason="' + p.id + ':' + r.key + '" aria-pressed="' + String(st.reason === r.key) + '">' + esc(r.label) + '</button>';
+    }).join('') + '<button type="button" class="reason-btn other" data-pending-return-reason="' + p.id + ':other" aria-pressed="' + String(st.reason === 'other') + '"><span class="ico">✏️</span>غير ذلك</button>';
+    return '<div data-return-box="' + p.id + '"' + (st.open ? '' : ' hidden') + ' style="margin-top:10px">' +
+      '<p class="muted">سبب الإرجاع للشركة — اختار واحد (إجباري):</p>' +
+      '<div class="reason-grid">' + reasonBtns + '</div>' +
+      '<div' + (st.reason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
+      '<input type="text" data-return-custom-input="' + p.id + '" value="' + esc(st.custom || '') + '"></div>' +
+      '<p class="form-msg" data-return-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
+      '<button type="button" class="btn btn-secondary btn-block" data-confirm-return="' + p.id + '">↩️ تأكيد الإرجاع للشركة</button></div>';
+  }
+  /* صندوق التأجيل (في المعلّق): بكرة ولا تاريخ تاني؟ */
+  function postponeBoxHtml(p, st) {
+    var choice = st.choice || 'tomorrow';
+    var tomorrow = addDaysISO(parcelDay(p), 1);
+    return '<div data-postpone-box="' + p.id + '"' + (st.open ? '' : ' hidden') + ' style="margin-top:10px">' +
+      '<p class="muted">هتطلع بكرة ولا بتاريخ تاني؟</p>' +
+      '<div class="chip-row" role="group" aria-label="ميعاد التأجيل">' +
+      '<button type="button" class="chip" data-postpone-choice="' + p.id + ':tomorrow" aria-pressed="' + String(choice === 'tomorrow') + '">بكرة (' + fmtDateDMY(tomorrow) + ')</button>' +
+      '<button type="button" class="chip" data-postpone-choice="' + p.id + ':date" aria-pressed="' + String(choice === 'date') + '">تاريخ تاني</button></div>' +
+      '<div' + (choice === 'date' ? '' : ' hidden') + '><label>اختار التاريخ</label>' +
+      '<input type="date" data-postpone-date="' + p.id + '" value="' + (st.date || tomorrow) + '" lang="ar"></div>' +
+      '<p class="form-msg" data-postpone-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
+      '<button type="button" class="btn btn-orange btn-block" data-confirm-postpone="' + p.id + '">🕐 تأكيد التأجيل</button></div>';
+  }
   var pendingRenderToken = 0; // آخر رسم للمعلّق بس هو اللي يكتب (عشان رسم قديم متأخر ما يكتبش فوق رسم أحدث)
   function renderPending() {
     if (!currentUser) return;
@@ -1087,8 +1468,8 @@
         var reason = rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom);
         var isRejected = p.status === 'rejected';
         var head = '<li><div class="title">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
-          '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + (p.landmark ? ' • 📍 ' + esc(p.landmark) : '') + '</div>' +
-          '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه • مقابل التوصيل: ' + fmtInt(p.fee) + ' جنيه</div>';
+          '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + '</div>' +
+          '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>';
         if (isRejected) {
           return head +
             '<div>سبب الرفض: <b>' + esc(reason || '—') + '</b></div>' +
@@ -1096,7 +1477,7 @@
             '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
             '<button type="button" class="btn btn-green" data-return-company="' + p.id + '">↩️ تم الإعادة للشركة</button>' +
             '<button type="button" class="btn btn-secondary" data-open-parcel="' + p.id + '">فتح الطرد</button>' +
-            '</div></li>';
+            '</div>' + returnBoxHtml(p, pendingReturn[p.id] || {}) + '</li>';
         }
         // ناقص — اختيارات على كل طرد
         var st = pendingReject[p.id] || {};
@@ -1108,7 +1489,7 @@
           '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
           '<button type="button" class="btn btn-green" data-quick-delivered="' + p.id + '">✅ اتسلم</button>' +
           '<button type="button" class="btn btn-danger" data-quick-reject="' + p.id + '">❌ مرفوضة</button>' +
-          '<button type="button" class="btn btn-orange" data-quick-reschedule="' + p.id + '">🕐 تأجيل لليوم التالي</button>' +
+          '<button type="button" class="btn btn-orange" data-quick-reschedule="' + p.id + '">🕐 تأجيل</button>' +
           '<button type="button" class="btn btn-secondary" data-quick-return="' + p.id + '">↩️ إرجاع للشركة</button>' +
           '<button type="button" class="btn btn-secondary" data-open-parcel="' + p.id + '">فتح الطرد</button>' +
           '</div>' +
@@ -1121,11 +1502,16 @@
           '</div>' +
           '<p class="form-msg" data-reject-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
           '<button type="button" class="btn btn-danger btn-block" data-confirm-reject="' + p.id + '">❌ تأكيد الرفض</button>' +
-          '</div></li>';
+          '</div>' + returnBoxHtml(p, pendingReturn[p.id] || {}) + postponeBoxHtml(p, pendingPostpone[p.id] || {}) + '</li>';
       }).join('');
       $('#pending-empty').style.display = list.length ? 'none' : '';
       $$('#pending-list [data-return-company]').forEach(function (btn) {
-        btn.addEventListener('click', function () { returnToCompany(btn.dataset.returnCompany); });
+        btn.addEventListener('click', function () {
+          var id = btn.dataset.returnCompany;
+          pendingReturn[id] = pendingReturn[id] || {};
+          pendingReturn[id].open = !pendingReturn[id].open;
+          renderPending();
+        });
       });
       $$('#pending-list [data-open-parcel]').forEach(function (btn) {
         btn.addEventListener('click', function () { currentParcelId = btn.dataset.openParcel; showScreen('parcel-detail'); });
@@ -1134,10 +1520,82 @@
         btn.addEventListener('click', function () { quickMark(btn.dataset.quickDelivered, 'delivered'); });
       });
       $$('#pending-list [data-quick-reschedule]').forEach(function (btn) {
-        btn.addEventListener('click', function () { quickMark(btn.dataset.quickReschedule, 'rescheduled'); });
+        btn.addEventListener('click', function () {
+          var id = btn.dataset.quickReschedule;
+          pendingPostpone[id] = pendingPostpone[id] || {};
+          pendingPostpone[id].open = !pendingPostpone[id].open;
+          renderPending();
+        });
       });
       $$('#pending-list [data-quick-return]').forEach(function (btn) {
-        btn.addEventListener('click', function () { quickMark(btn.dataset.quickReturn, 'returned'); });
+        btn.addEventListener('click', function () {
+          var id = btn.dataset.quickReturn;
+          pendingReturn[id] = pendingReturn[id] || {};
+          pendingReturn[id].open = !pendingReturn[id].open;
+          renderPending();
+        });
+      });
+      $$('#pending-list [data-pending-return-reason]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var parts = btn.dataset.pendingReturnReason.split(':');
+          var id = parts[0], key = parts[1];
+          pendingReturn[id] = pendingReturn[id] || { open: true };
+          pendingReturn[id].reason = key;
+          if (key !== 'other') pendingReturn[id].custom = '';
+          renderPending();
+        });
+      });
+      $$('#pending-list [data-return-custom-input]').forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          var id = inp.dataset.returnCustomInput;
+          pendingReturn[id] = pendingReturn[id] || {};
+          pendingReturn[id].custom = inp.value;
+        });
+      });
+      $$('#pending-list [data-confirm-return]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var id = btn.dataset.confirmReturn;
+          var st = pendingReturn[id] || {};
+          var msg = $('[data-return-msg="' + id + '"]');
+          if (!st.reason) { if (msg) { msg.textContent = 'اختار سبب الإرجاع الأول — إجباري.'; msg.className = 'form-msg err'; } return; }
+          if (st.reason === 'other' && !(st.custom || '').trim()) { if (msg) { msg.textContent = 'اكتب سبب الإرجاع بنفسك.'; msg.className = 'form-msg err'; } return; }
+          delete pendingReturn[id];
+          returnParcel(id, st.reason, (st.custom || '').trim());
+        });
+      });
+      $$('#pending-list [data-postpone-choice]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var parts = btn.dataset.postponeChoice.split(':');
+          var id = parts[0];
+          pendingPostpone[id] = pendingPostpone[id] || { open: true };
+          pendingPostpone[id].choice = parts[1];
+          renderPending();
+        });
+      });
+      $$('#pending-list [data-postpone-date]').forEach(function (inp) {
+        inp.addEventListener('change', function () {
+          var id = inp.dataset.postponeDate;
+          pendingPostpone[id] = pendingPostpone[id] || {};
+          pendingPostpone[id].date = inp.value;
+        });
+      });
+      $$('#pending-list [data-confirm-postpone]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var id = btn.dataset.confirmPostpone;
+          var st = pendingPostpone[id] || {};
+          var msg = $('[data-postpone-msg="' + id + '"]');
+          var dt;
+          if ((st.choice || 'tomorrow') === 'tomorrow') {
+            dt = null; // quickPostponeTo بيحسب بكرة لوحده
+          } else {
+            var inp = $('[data-postpone-date="' + id + '"]');
+            dt = (inp && inp.value) || st.date;
+            if (!dt) { if (msg) { msg.textContent = 'اختار التاريخ.'; msg.className = 'form-msg err'; } return; }
+          }
+          delete pendingPostpone[id];
+          if (dt) quickPostponeTo(id, dt);
+          else dbGet('parcels', id).then(function (p) { if (p) quickPostponeTo(id, addDaysISO(parcelDay(p), 1)); });
+        });
       });
       $$('#pending-list [data-quick-reject]').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -1184,7 +1642,7 @@
       var ev = {
         id: uid(), parcel_id: p.id, user_id: currentUser.id, status: status,
         failure_reason: '', rejection_reason: '', rejection_custom: '',
-        cod_collected: status === 'delivered' ? num(p.cod_amount) : 0,
+        cod_collected: status === 'delivered' ? totalOf(p) : 0,
         note: '', photo_data: '', lat: null, lng: null,
         event_at: new Date().toISOString(), synced_at: null
       };
@@ -1210,18 +1668,40 @@
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
     }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
   }
-  function returnToCompany(parcelId) {
+  /* إرجاع للشركة + السبب (مصير جديد للشحنة) */
+  function returnParcel(parcelId, reasonKey, reasonCustom) {
     dbGet('parcels', parcelId).then(function (p) {
       if (!p) return;
-      p.status = 'returned'; p.updated_at = new Date().toISOString();
-      return saveRecord('parcels', p).then(function () {
-        return saveRecord('events', {
-          id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'returned',
-          failure_reason: p.failure_reason || '', rejection_reason: p.rejection_reason || '', rejection_custom: p.rejection_custom || '',
-          cod_collected: 0, note: 'تم الإعادة للشركة', photo_data: '', lat: null, lng: null,
-          event_at: new Date().toISOString(), synced_at: null
-        });
-      });
+      var ev = {
+        id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'returned',
+        failure_reason: reasonKey || '', rejection_reason: '', rejection_custom: '',
+        cod_collected: 0, note: 'رجعت للشركة: ' + returnLabel(reasonKey, reasonCustom || ''), photo_data: '', lat: null, lng: null,
+        event_at: new Date().toISOString(), synced_at: null
+      };
+      p.status = 'returned';
+      p.return_reason = reasonKey || ''; p.return_custom = reasonCustom || '';
+      p.updated_at = new Date().toISOString();
+      return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
+    }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
+  }
+  function returnToCompany(parcelId, reasonKey, reasonCustom) {
+    return returnParcel(parcelId, reasonKey || 'other', reasonCustom || '');
+  }
+  /* تعليق: لسه ما يعرفش دنيتها — ترجع معلقة (وتتنقل ليوم النهاردة) */
+  function quickHold(parcelId) {
+    dbGet('parcels', parcelId).then(function (p) {
+      if (!p) return;
+      var ev = {
+        id: uid(), parcel_id: p.id, user_id: currentUser.id, status: 'pending',
+        failure_reason: '', rejection_reason: '', rejection_custom: '',
+        cod_collected: 0, note: 'رجعت معلقة', photo_data: '', lat: null, lng: null,
+        event_at: new Date().toISOString(), synced_at: null
+      };
+      p.status = 'pending';
+      p.failure_reason = ''; p.rejection_reason = ''; p.rejection_custom = '';
+      p.delivery_date = todayISO();
+      p.updated_at = new Date().toISOString();
+      return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
     }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
   }
 
@@ -1239,7 +1719,7 @@
     }
     return '<li data-parcel-id="' + p.id + '" style="cursor:pointer">' +
       '<div class="title">' + esc(p.recipient_name) + ' ' + parcelStatusBadge(p) + '</div>' +
-      '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + (p.landmark ? ' • 📍 ' + esc(p.landmark) : '') + '</div>' +
+      '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + ' — ' + esc(p.address) + '</div>' +
       '<div class="meta">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • #' + esc(p.awb) : '') + assignee + '</div>' +
       '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>' +
       '</li>';
@@ -1284,19 +1764,15 @@
         '<div class="kv"><span>رقم الشحنة</span><b>' + esc(p.awb || '—') + '</b></div>' +
         '<div class="kv"><span>التليفون</span><b>' + esc(p.recipient_phone || '—') + '</b></div>' +
         '<div class="kv"><span>العنوان</span><span>' + esc(p.address) + '</span></div>' +
-        '<div class="kv"><span>العلامة المميزة</span><span>' + esc(p.landmark || '—') + '</span></div>' +
         '<div class="kv"><span>المركز</span><span>' + esc(p.district || '—') + '</span></div>' +
         '<div class="kv"><span>القرية</span><span>' + esc(villageLabel(p) || '—') + '</span></div>' +
         '<div class="kv"><span>تاريخ الاستلام من الشركة</span><span>' + niceDate(p.received_date || parcelDay(p)) + '</span></div>' +
         '<div class="kv"><span>تاريخ التسليم للعميل</span><span>' + niceDate(parcelDay(p)) + '</span></div>' +
         '<div class="kv"><span>مع مين دلوقتي</span><span>' + assignee + '</span></div>' +
         '<div class="kv"><span>محاولات فاشلة</span><b>' + attempts + ' من 3</b></div>' +
-        '<div style="margin-top:10px">إجمالي مبلغ الشحنة: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه<br>مقابل التوصيل: <span class="big">' + fmtInt(p.fee) + '</span> جنيه</div>' +
-        '<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
-        '<label for="pd-fee-edit" style="margin:0">غيّر مقابل التوصيل:</label>' +
-        '<input type="number" id="pd-fee-edit" min="0" step="1" inputmode="numeric" value="' + num(p.fee) + '" style="max-width:120px">' +
-        '<button type="button" class="btn btn-secondary" id="pd-fee-save">💾 حفظ مقابل التوصيل</button>' +
-        '<span id="pd-fee-msg" class="form-msg" role="status" aria-live="polite"></span></div>' +
+        '<div style="margin-top:10px">إجمالي مبلغ الشحنة: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>' +
+        (p.status === 'returned' ? '<div>رجعت للشركة: <b>' + esc(returnLabel(p.return_reason, p.return_custom)) + '</b></div>' : '') +
+        (p.status === 'rescheduled' ? '<div>اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>' : '') +
         '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' +
         (p.recipient_phone ? '<a class="btn btn-green" href="' + telLink(p.recipient_phone) + '">📞 اتصل بالعميل</a>' : '') +
         (p.recipient_phone ? '<a class="btn btn-secondary" href="' + waLink(p.recipient_phone) + '" target="_blank" rel="noopener">💬 واتساب</a>' : '') +
@@ -1304,18 +1780,11 @@
         '</div></div>';
       $('#parcel-detail').innerHTML = html;
       $('#pd-cod').value = p.cod_amount || '';
-      // تعديل مقابل التوصيل من تفاصيل الطرد — الرسالة بعد إعادة الرسم عشان متتمسحش
-      var feeSave = $('#pd-fee-save');
-      if (feeSave) feeSave.addEventListener('click', function () {
-        var v = num($('#pd-fee-edit').value, 0);
-        if (v < 0) v = 0;
-        p.fee = v; p.updated_at = new Date().toISOString();
-        saveRecord('parcels', p).then(function () {
-          return renderParcelDetail();
-        }).then(function () {
-          var m = $('#pd-fee-msg'); if (m) { m.textContent = '✅ اتحفظ: مقابل التوصيل ' + fmt(v) + ' جنيه.'; m.className = 'form-msg ok'; }
-        });
-      });
+      // تاريخ التأجيل وسبب الإرجاع: بيتملوا من الطرد نفسه
+      var rd2 = $('#pd-reschedule-date'); if (rd2) rd2.value = addDaysISO(parcelDay(p), 1);
+      var rr = $('#pd-return-reason'); if (rr) rr.value = p.return_reason || '';
+      var rcw = $('#pd-return-custom-wrap'); if (rcw) rcw.hidden = (p.return_reason !== 'other');
+      var rc = $('#pd-return-custom'); if (rc) rc.value = p.return_custom || '';
       // شبكة أسباب الرفض: 5 أسباب بالظبط + "غير ذلك" (بتتقرا من نصوص الواجهة)
       renderReasonGrid();
       $('#parcel-history').innerHTML = events.length ? '<div class="card"><h3>سجل الطرد</h3>' + events.slice().reverse().map(function (e) {
@@ -1377,6 +1846,15 @@
         msg.textContent = 'اكتب سبب الرفض بنفسك — إجباري مع "غير ذلك".'; msg.className = 'form-msg err'; return;
       }
     }
+    var retKey = '', retCustom = '';
+    if (status === 'returned') {
+      retKey = ($('#pd-return-reason') || {}).value || '';
+      if (!retKey) { msg.textContent = 'اختار سبب الإرجاع للشركة الأول — إجباري.'; msg.className = 'form-msg err'; return; }
+      if (retKey === 'other') {
+        retCustom = ($('#pd-return-custom').value || '').trim();
+        if (!retCustom) { msg.textContent = 'اكتب سبب الإرجاع بنفسك — إجباري مع "غير ذلك".'; msg.className = 'form-msg err'; return; }
+      }
+    }
     var cod = num($('#pd-cod').value, 0);
     if (status === 'delivered' && cod <= 0 && currentParcelId) {
       // تحصيل صفر مسموح (طرد مدفوع مقدمًا) — بس أكّد للمستخدم
@@ -1391,9 +1869,9 @@
         var reasonCustom = status === 'rejected' && selectedRejectReason === 'other' ? ($('#pd-reason-custom').value || '').trim() : '';
         var ev = {
           id: uid(), parcel_id: p.id, user_id: currentUser.id, status: status,
-          failure_reason: reasonKey, rejection_reason: reasonKey, rejection_custom: reasonCustom,
+          failure_reason: status === 'returned' ? retKey : reasonKey, rejection_reason: reasonKey, rejection_custom: reasonCustom,
           cod_collected: status === 'delivered' ? cod : 0,
-          note: $('#pd-note').value || '', photo_data: photo || '', lat: null, lng: null,
+          note: status === 'returned' ? ('رجعت للشركة: ' + returnLabel(retKey, retCustom)) : ($('#pd-note').value || ''), photo_data: photo || '', lat: null, lng: null,
           event_at: new Date().toISOString(), synced_at: null
         };
         // GPS لحظة الفعل (لو متاح) — مش لحظة المزامنة
@@ -1405,17 +1883,20 @@
         } else { saveRecord('events', ev); }
         p.status = status;
         if (reasonKey) { p.failure_reason = reasonKey; p.rejection_reason = reasonKey; p.rejection_custom = reasonCustom; }
+        if (status === 'returned') { p.return_reason = retKey; p.return_custom = retCustom; }
+        var reschedDate = '';
         if (status === 'rescheduled') {
-          // تأجيل لليوم التالي: الطرد بيتنقل لتاريخ بكرة
-          p.delivery_date = addDaysISO(parcelDay(p), 1);
+          // هتطلع بكرة ولا بتاريخ تاني؟ — التاريخ من الخانة (بكرة افتراضي)
+          reschedDate = ($('#pd-reschedule-date') || {}).value || addDaysISO(parcelDay(p), 1);
+          p.delivery_date = reschedDate;
         }
         p.updated_at = new Date().toISOString();
         return saveRecord('parcels', p).then(function () {
           var label = status === 'rejected' ? 'مرفوضة' : (STATUS_LABEL[status] || status);
-          msg.textContent = '✅ اتسجل: ' + label + (status === 'rejected' ? ' — هتلاقيها في «الحاجات المعلّقة»' : status === 'rescheduled' ? ' — اتنقلت لبكرة' : '');
+          msg.textContent = '✅ اتسجل: ' + label + (status === 'rejected' ? ' — هتلاقيها في «الحاجات المعلّقة»' : status === 'rescheduled' ? ' — اتنقلت لـ ' + fmtDateDMY(reschedDate) : status === 'returned' ? ' — رجعت للشركة' : '');
           msg.className = 'form-msg ok';
           if (navigator.vibrate) navigator.vibrate(80);
-          setTimeout(function () { showScreen(status === 'rejected' ? 'pending' : 'shipments'); }, 700);
+          setTimeout(function () { showScreen((status === 'rejected' || status === 'returned') ? 'pending' : 'shipments'); }, 700);
         });
       });
     });
@@ -1658,6 +2139,36 @@
     }
     var rd = $('#p-received-date'); if (rd && !rd.value) rd.value = shipmentsDate || todayISO();
     var dd = $('#p-delivery-date'); if (dd && !dd.value) dd.value = shipmentsDate || todayISO();
+    // عميل محفوظ؟ اكتب التليفون يظهر لك على طول وتختاره
+    var ph = $('#p-phone');
+    if (ph && !ph.dataset.bound) {
+      ph.dataset.bound = '1';
+      ph.addEventListener('input', function () {
+        var sug = $('#p-customer-suggest');
+        if (!sug) return;
+        var v = ph.value.trim();
+        if (v.replace(/\D/g, '').length < 6) { sug.innerHTML = ''; return; }
+        findCustomersByPhone(v).then(function (matches) {
+          if (!matches.length) { sug.innerHTML = ''; return; }
+          sug.innerHTML = matches.slice(0, 3).map(function (c) {
+            return '<div style="margin-top:6px">👤 العميل ده متسجل: <b>' + esc(c.name) + '</b> — ' + esc(c.address || '') +
+              ' <button type="button" class="btn btn-secondary" data-pick-customer="' + c.id + '" style="min-height:40px;padding:4px 10px">اختاره</button></div>';
+          }).join('');
+          $$('#p-customer-suggest [data-pick-customer]').forEach(function (b) {
+            b.addEventListener('click', function () {
+              var c = null; matches.forEach(function (x) { if (x.id === b.dataset.pickCustomer) c = x; });
+              if (c) { fillParcelFormFromCustomer(c); sug.innerHTML = '<span class="form-msg ok">✅ اتملى من العميل المحفوظ.</span>'; }
+            });
+          });
+        });
+      });
+    }
+    // جاي من تاب "عملاء"؟ املى الفورم من العميل
+    if (prefillCustomer) {
+      var pc = prefillCustomer; prefillCustomer = null;
+      if (ph) ph.value = pc.phone || '';
+      fillParcelFormFromCustomer(pc);
+    }
   }
 
   // تأجيل لتاريخ معين (من شحناتي): الحالة مؤجلة + التاريخ الجديد
@@ -1684,16 +2195,46 @@
     if (p.status === 'pending' || p.status === 'assigned') return '<span class="badge st-pending">معلقة ⏳</span>';
     return parcelStatusBadge(p);
   }
-  var myParcelsAction = {}; // parcelId -> { mode, reason, custom }
+  var myParcelsAction = {}; // parcelId -> { mode, reason, custom, postponeChoice, postponeDate }
+  var myParcelsFilter = 'all';
+  var myParcelsSearch = '';
+  function myParcelsMatches(p, q) {
+    if (!q) return true;
+    var hay = [p.recipient_name, p.recipient_phone, p.address, villageLabel(p), p.district, p.awb].filter(Boolean).join(' ');
+    return normalizeUsername(hay).indexOf(normalizeUsername(q)) !== -1;
+  }
   function renderMyParcels() {
     if (!currentUser) return;
     Promise.all([dbGetAll('users'), dbGetAll('parcels')]).then(function (all) {
       var users = all[0], parcels = visibleParcels(currentUser, users, all[1]);
+      var today = todayISO();
+      var dayList = parcels.filter(function (p) { return parcelDay(p) === today; });
+      function sum(arr) { var t = 0; arr.forEach(function (p) { t += totalOf(p); }); return t; }
+      var delivered = dayList.filter(function (p) { return p.status === 'delivered'; });
+      var pending = dayList.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      var rejected = dayList.filter(function (p) { return p.status === 'rejected'; });
+      var rescheduled = dayList.filter(function (p) { return p.status === 'rescheduled'; });
+      var returned = dayList.filter(function (p) { return p.status === 'returned'; });
+      var sumEl = $('#my-parcels-summary');
+      if (sumEl) sumEl.innerHTML =
+        '<div class="stat"><div class="num">' + fmtInt(dayList.length) + '</div><div class="lbl">إجمالي شحنات اليوم</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">تم التسليم ✓</div></div>' +
+        '<div class="stat amber"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">مؤجلة</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(returned.length) + '</div><div class="lbl">رجعت للشركة</div></div>';
       parcels.sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); });
+      var list = parcels.filter(function (p) {
+        if (myParcelsFilter === 'delivered') return p.status === 'delivered';
+        if (myParcelsFilter === 'pending') return p.status === 'pending' || p.status === 'assigned';
+        if (myParcelsFilter === 'rejected') return p.status === 'rejected';
+        if (myParcelsFilter === 'rescheduled') return p.status === 'rescheduled';
+        return true;
+      }).filter(function (p) { return myParcelsMatches(p, myParcelsSearch); });
       var countEl = $('#my-parcels-count');
-      if (countEl) countEl.textContent = 'عندك ' + parcels.length + ' شحنة — دوس على الحالة عشان تعلّم عليها.';
+      if (countEl) countEl.textContent = 'عندك ' + parcels.length + ' شحنة — دوس على الشحنة وعلّم عليها (تسليم / رفض / إرجاع / تأجيل / تعليق).';
       var ul = $('#my-parcels-list');
-      ul.innerHTML = parcels.map(function (p, i) {
+      ul.innerHTML = list.map(function (p, i) {
         var n = i + 1;
         var isDone = p.status === 'delivered' || p.status === 'returned';
         var st = myParcelsAction[p.id] || {};
@@ -1701,16 +2242,39 @@
           '<div class="title">#' + n + ' — ' + esc(p.recipient_name) + ' ' + myParcelStatusBadge(p) + '</div>' +
           '<div class="meta">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • رقم الشحنة: ' + esc(p.awb) : '') + '</div>' +
           '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + '، ' + esc(p.governorate || 'المنوفية') + '</div>' +
-          '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه • مقابل التوصيل: ' + fmtInt(p.fee) + ' جنيه</div>';
+          '<div>إجمالي المبلغ: <span class="big">' + fmtInt(totalOf(p)) + '</span> جنيه</div>';
         if (p.status === 'rejected') {
           head += '<div>سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b></div>';
+        }
+        if (p.status === 'returned') {
+          head += '<div>رجعت للشركة: <b>' + esc(returnLabel(p.return_reason, p.return_custom)) + '</b></div>';
+        }
+        if (p.status === 'rescheduled') {
+          head += '<div>اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
         }
         if (isDone) return head + '</li>';
         var box = '';
         if (st.mode === 'postpone') {
-          box = '<div style="margin-top:10px"><label>اتأجلت لإمتى؟</label>' +
-            '<input type="date" data-postpone-date="' + p.id + '" value="' + addDaysISO(parcelDay(p), 1) + '">' +
-            '<button type="button" class="btn btn-orange btn-block" data-confirm-postpone="' + p.id + '">🕐 تأكيد التأجيل</button></div>';
+          var choice = st.postponeChoice || 'tomorrow';
+          var tomorrow = addDaysISO(parcelDay(p), 1);
+          box = '<div style="margin-top:10px"><p class="muted">هتطلع بكرة ولا بتاريخ تاني؟</p>' +
+            '<div class="chip-row" role="group" aria-label="ميعاد التأجيل">' +
+            '<button type="button" class="chip" data-my-postpone-choice="' + p.id + ':tomorrow" aria-pressed="' + String(choice === 'tomorrow') + '">بكرة (' + fmtDateDMY(tomorrow) + ')</button>' +
+            '<button type="button" class="chip" data-my-postpone-choice="' + p.id + ':date" aria-pressed="' + String(choice === 'date') + '">تاريخ تاني</button></div>' +
+            '<div' + (choice === 'date' ? '' : ' hidden') + '><label>اختار التاريخ</label>' +
+            '<input type="date" data-my-postpone-date="' + p.id + '" value="' + (st.postponeDate || tomorrow) + '" lang="ar"></div>' +
+            '<p class="form-msg" data-my-postpone-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
+            '<button type="button" class="btn btn-orange btn-block" data-confirm-my-postpone="' + p.id + '">🕐 تأكيد التأجيل</button></div>';
+        } else if (st.mode === 'return') {
+          var retBtns = RETURN_REASONS.map(function (r) {
+            return '<button type="button" class="reason-btn" data-my-return-reason="' + p.id + ':' + r.key + '" aria-pressed="' + String(st.reason === r.key) + '">' + esc(r.label) + '</button>';
+          }).join('') + '<button type="button" class="reason-btn other" data-my-return-reason="' + p.id + ':other" aria-pressed="' + String(st.reason === 'other') + '"><span class="ico">✏️</span>غير ذلك</button>';
+          box = '<div style="margin-top:10px"><p class="muted">سبب الإرجاع للشركة — اختار واحد (إجباري):</p>' +
+            '<div class="reason-grid">' + retBtns + '</div>' +
+            '<div' + (st.reason === 'other' ? '' : ' hidden') + '><label>اكتب السبب بنفسك</label>' +
+            '<input type="text" data-my-return-custom="' + p.id + '" value="' + esc(st.custom || '') + '"></div>' +
+            '<p class="form-msg" data-my-return-msg="' + p.id + '" role="status" aria-live="polite"></p>' +
+            '<button type="button" class="btn btn-secondary btn-block" data-confirm-my-return="' + p.id + '">↩️ تأكيد الإرجاع للشركة</button></div>';
         } else if (st.mode === 'reject') {
           var reasonBtns = (uiText.rejection_reasons || []).map(function (r) {
             return '<button type="button" class="reason-btn" data-my-reason="' + p.id + ':' + esc(r.key) + '" aria-pressed="' + String(st.reason === r.key) + '"><span class="ico">' + esc(r.icon || '❌') + '</span>' + esc(r.label) + '</button>';
@@ -1726,16 +2290,26 @@
         return head +
           '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
           '<button type="button" class="btn btn-green" data-my-delivered="' + p.id + '">✅ تم التسليم</button>' +
-          '<button type="button" class="btn btn-orange" data-my-postpone="' + p.id + '">🕐 مؤجل</button>' +
           '<button type="button" class="btn btn-danger" data-my-reject="' + p.id + '">❌ مرفوض</button>' +
+          '<button type="button" class="btn btn-secondary" data-my-return="' + p.id + '">↩️ رجعت للشركة</button>' +
+          '<button type="button" class="btn btn-orange" data-my-postpone="' + p.id + '">🕐 تأجيل</button>' +
+          '<button type="button" class="btn btn-secondary" data-my-hold="' + p.id + '">⏳ تعليق</button>' +
           '<button type="button" class="btn btn-secondary" data-my-open="' + p.id + '">فتح الشحنة</button>' +
           '</div>' + box + '</li>';
       }).join('');
-      $('#my-parcels-empty').style.display = parcels.length ? 'none' : '';
+      $('#my-parcels-empty').style.display = list.length ? 'none' : '';
       $$('#my-parcels-list [data-my-delivered]').forEach(function (b) { b.addEventListener('click', function () { quickMark(b.dataset.myDelivered, 'delivered'); }); });
       $$('#my-parcels-list [data-my-open]').forEach(function (b) { b.addEventListener('click', function () { currentParcelId = b.dataset.myOpen; showScreen('parcel-detail'); }); });
+      $$('#my-parcels-list [data-my-hold]').forEach(function (b) { b.addEventListener('click', function () { quickHold(b.dataset.myHold); }); });
       $$('#my-parcels-list [data-my-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myPostpone; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'postpone') ? '' : 'postpone' }; renderMyParcels(); }); });
       $$('#my-parcels-list [data-my-reject]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myReject; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'reject') ? '' : 'reject' }; renderMyParcels(); }); });
+      $$('#my-parcels-list [data-my-return]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.myReturn; myParcelsAction[id] = { mode: (myParcelsAction[id] && myParcelsAction[id].mode === 'return') ? '' : 'return' }; renderMyParcels(); }); });
+      $$('#my-parcels-list [data-my-postpone-choice]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.myPostponeChoice.split(':'); var id = parts[0]; myParcelsAction[id] = myParcelsAction[id] || { mode: 'postpone' }; myParcelsAction[id].postponeChoice = parts[1]; renderMyParcels(); }); });
+      $$('#my-parcels-list [data-my-postpone-date]').forEach(function (inp) { inp.addEventListener('change', function () { var id = inp.dataset.myPostponeDate; myParcelsAction[id] = myParcelsAction[id] || {}; myParcelsAction[id].postponeDate = inp.value; }); });
+      $$('#my-parcels-list [data-confirm-my-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmMyPostpone; var st = myParcelsAction[id] || {}; var msg = $('[data-my-postpone-msg="' + id + '"]'); var dt; if ((st.postponeChoice || 'tomorrow') === 'tomorrow') { dt = null; } else { var inp = $('[data-my-postpone-date="' + id + '"]'); dt = (inp && inp.value) || st.postponeDate; if (!dt) { if (msg) { msg.textContent = 'اختار التاريخ.'; msg.className = 'form-msg err'; } return; } } delete myParcelsAction[id]; if (dt) quickPostponeTo(id, dt); else dbGet('parcels', id).then(function (p) { if (p) quickPostponeTo(id, addDaysISO(parcelDay(p), 1)); }); }); });
+      $$('#my-parcels-list [data-my-return-reason]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.myReturnReason.split(':'); var id = parts[0]; myParcelsAction[id] = myParcelsAction[id] || { mode: 'return' }; myParcelsAction[id].reason = parts[1]; if (parts[1] !== 'other') myParcelsAction[id].custom = ''; renderMyParcels(); }); });
+      $$('#my-parcels-list [data-my-return-custom]').forEach(function (inp) { inp.addEventListener('input', function () { var id = inp.dataset.myReturnCustom; myParcelsAction[id] = myParcelsAction[id] || {}; myParcelsAction[id].custom = inp.value; }); });
+      $$('#my-parcels-list [data-confirm-my-return]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmMyReturn; var st = myParcelsAction[id] || {}; var msg = $('[data-my-return-msg="' + id + '"]'); if (!st.reason) { if (msg) { msg.textContent = 'اختار سبب الإرجاع الأول — إجباري.'; msg.className = 'form-msg err'; } return; } if (st.reason === 'other' && !(st.custom || '').trim()) { if (msg) { msg.textContent = 'اكتب سبب الإرجاع بنفسك.'; msg.className = 'form-msg err'; } return; } delete myParcelsAction[id]; returnParcel(id, st.reason, (st.custom || '').trim()); }); });
       $$('#my-parcels-list [data-confirm-postpone]').forEach(function (b) { b.addEventListener('click', function () { var id = b.dataset.confirmPostpone; var inp = $('[data-postpone-date="' + id + '"]'); var dt = inp && inp.value; if (!dt) return; delete myParcelsAction[id]; quickPostponeTo(id, dt); }); });
       $$('#my-parcels-list [data-my-reason]').forEach(function (b) { b.addEventListener('click', function () { var parts = b.dataset.myReason.split(':'); var id = parts[0]; myParcelsAction[id] = myParcelsAction[id] || { mode: 'reject' }; myParcelsAction[id].reason = parts[1]; if (parts[1] !== 'other') myParcelsAction[id].custom = ''; renderMyParcels(); }); });
       $$('#my-parcels-list [data-my-custom]').forEach(function (inp) { inp.addEventListener('input', function () { var id = inp.dataset.myCustom; myParcelsAction[id] = myParcelsAction[id] || {}; myParcelsAction[id].custom = inp.value; }); });
@@ -1751,6 +2325,10 @@
     if (!currentUser) return;
     var d = $('#account-date');
     if (d) { if (!d.value) d.value = accountDate; accountDate = d.value; }
+    var big = $('#account-date-big');
+    if (big) big.textContent = fmtDateDMY(accountDate);
+    var long = $('#account-date-long');
+    if (long) long.textContent = niceDate(accountDate);
     var out = $('#account-output');
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
       var users = all[0], parcels = all[1], events = all[2];
@@ -1761,6 +2339,7 @@
       var rescheduled = list.filter(function (p) { return p.status === 'rescheduled'; });
       var rejected = list.filter(function (p) { return p.status === 'rejected'; });
       var pending = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      var returned = list.filter(function (p) { return p.status === 'returned'; });
       var collected = 0;
       events.forEach(function (e) {
         if (e.status === 'delivered' && (e.event_at || '').slice(0, 10) === accountDate &&
@@ -1768,26 +2347,34 @@
       });
       var byReason = {};
       rejected.forEach(function (p) { var k = p.rejection_reason || p.failure_reason || 'other'; byReason[k] = (byReason[k] || 0) + 1; });
-      var label = niceDate(accountDate);
+      var receivedTotal = sum(delivered);
       out.innerHTML =
-        '<h3>تحليل يوم ' + label + '</h3>' +
-        '<div class="stat-grid">' +
-        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة كان المفروض تتسلم</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(sum(list)) + '</div><div class="lbl">جنيه إجمالي المبالغ</div></div>' +
-        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلمت ✓</div></div>' +
-        '<div class="stat green"><div class="num">' + fmtInt(sum(delivered)) + '</div><div class="lbl">جنيه من اللي اتسلم</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجلت</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(sum(rescheduled)) + '</div><div class="lbl">جنيه مؤجلة</div></div>' +
-        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">اترفضت ✗</div></div>' +
-        '<div class="stat red"><div class="num">' + fmtInt(sum(rejected)) + '</div><div class="lbl">جنيه مرفوضة</div></div>' +
-        '</div>' +
-        '<div class="kv"><span>المفروض تستلم النهاردة</span><b>' + fmt(sum(list)) + ' جنيه</b></div>' +
-        '<div class="kv"><span>اتحصّل فعلًا من العملاء</span><b>' + fmt(collected) + ' جنيه</b></div>' +
-        '<div class="kv"><span>لسه معلّقة (لا مؤجلة ولا مرفوضة)</span><b>' + fmtInt(pending.length) + ' شحنة • ' + fmt(sum(pending)) + ' جنيه</b></div>' +
-        '<h3>أسباب الرفض</h3>' +
+        '<div class="report-section"><h3>📦 إجمالي اليوم</h3>' +
+        '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(list.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>إجمالي المبالغ</span><b>' + fmt(sum(list)) + ' جنيه</b></div></div>' +
+        '<div class="report-section"><h3>✅ تم التسليم</h3>' +
+        '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(delivered.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>المبلغ</span><b>' + fmt(receivedTotal) + ' جنيه</b></div></div>' +
+        '<div class="report-section"><h3>⏳ شحنات معلقة</h3>' +
+        '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(pending.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(pending)) + ' جنيه</b></div></div>' +
+        '<div class="report-section"><h3>🕐 شحنات مؤجلة</h3>' +
+        '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(rescheduled.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(rescheduled)) + ' جنيه</b></div></div>' +
+        '<div class="report-section"><h3>❌ شحنات مرفوضة</h3>' +
+        '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(rejected.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(rejected)) + ' جنيه</b></div></div>' +
+        '<div class="report-section"><h3>↩️ رجعت للشركة</h3>' +
+        '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(returned.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>المبلغ</span><b>' + fmt(sum(returned)) + ' جنيه</b></div></div>' +
+        '<div class="card" style="text-align:center"><div class="muted">إجمالي المبلغ المستلم في اليوم ده</div>' +
+        '<div class="money">' + fmtInt(receivedTotal) + ' <small>جنيه</small></div>' +
+        '<p class="muted">ده اللي المفروض يكون معاك من اللي اتسلم — عدّ الفلوس اللي معاك وقارن.</p>' +
+        (collected !== receivedTotal ? '<p class="note">المسجّل كمتحصّل فعلًا: ' + fmt(collected) + ' جنيه.</p>' : '') + '</div>' +
+        '<div class="report-section"><h3>أسباب الرفض</h3>' +
         (Object.keys(byReason).length
           ? Object.keys(byReason).map(function (k) { return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' شحنة</b></div>'; }).join('')
-          : '<p class="muted">مفيش مرفوضات في اليوم ده.</p>');
+          : '<p class="muted">مفيش مرفوضات في اليوم ده.</p>') + '</div>';
     });
   }
 
@@ -2033,7 +2620,6 @@
       $('#v-fuel-type').value = v.fuel_type;
       $('#v-price').value = v.fuel_price_per_litre;
       $('#v-kml').value = v.km_per_litre || '';
-      $('#v-fee').value = v.fee_per_parcel || '';
       $('#v-purchase').value = v.purchase_price || '';
       $('#v-resale').value = v.resale_value || '';
       $('#v-lifetime').value = v.lifetime_km || '';
@@ -2113,13 +2699,6 @@
         else if (OTHER_CATS.indexOf(e.category) !== -1) otherExp += num(e.amount);
         // مصاريف الصيانة مش بتتخصم مباشرة — بتتخصم لكل كم (طريقة الفترة)
       });
-      // أجر: من الطرد نفسه، ولو صفر من إعدادات صاحبه
-      var gross = 0, feeMissing = 0;
-      delivered.forEach(function (e) {
-        var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; });
-        var fee = p ? num(p.fee) : 0;
-        if (fee > 0) gross += fee; else feeMissing++;
-      });
       // تكاليف المركبة: بنحسبها لصاحب التقرير (أنا) — لو النطاق فريق، بنجمع لكل واحد بإعداداته
       var kmInfo = dayKmInfo(myTrips);
       var costPromises = targetIds.map(function (uid) {
@@ -2139,7 +2718,7 @@
         var fuel = 0, maint = 0, depr = 0, other = 0, fuelNote = '';
         costs.forEach(function (c) { fuel += c.bd.fuel; maint += c.bd.maint; depr += c.bd.depr; other += c.bd.other; if (c.actual && !fuelNote) fuelNote = c.actual.note + ' = ' + fmt(c.actual.perKm) + ' جنيه/كم'; });
         var fuelMethod = fuelNote ? 'actual' : 'estimate';
-        var net = gross - fuel - maint - depr - other;
+        var costsTotal = fuel + maint + depr + other;
         var codToRemit = codCollected - handovers;
         var visible = visibleParcels(currentUser, users, parcels);
         var missing = visible.filter(function (p) { return (p.status === 'pending' || p.status === 'assigned') && parcelDay(p) <= dateISO; });
@@ -2157,16 +2736,13 @@
           '</div>' +
           '<div class="kv"><span>رجّع للشركة</span><b>' + fmtInt(returned.length) + ' طرد</b></div>' +
           '<div class="kv"><span>لسه مخلصش (باقي)</span><b>' + fmtInt(missing.length) + ' طرد</b></div>' +
-          '<div style="text-align:center;margin:8px 0"><div class="muted">صافي مكسبك</div><div class="money ' + (net >= 0 ? 'pos' : 'neg') + '">' + fmtInt(net) + ' <small>جنيه</small></div></div>' +
           '<table class="report">' +
-          '<tr><td>إجمالي مقابل التوصيل (' + delivered.length + ' طرد متسلم)</td><td class="num">' + fmt(gross) + '</td></tr>' +
           '<tr><td>بنزين (' + fmt(km) + ' كم' + (kmInfo.label ? ' — ' + kmInfo.label : '') + ')</td><td class="num">' + (km === 0 ? '—' : '− ' + fmt(fuel)) + '</td></tr>' +
           '<tr><td>صيانة (لكل كم — طريقة الفترة)</td><td class="num">− ' + fmt(maint) + '</td></tr>' +
           '<tr><td>إهلاك (الاهلاك) — سطر لوحده</td><td class="num">− ' + fmt(depr) + '</td></tr>' +
           '<tr><td>مصاريف مشوار (كارتة / ركنة / تليفون / غيره)</td><td class="num">− ' + fmt(other) + '</td></tr>' +
-          '<tr class="total"><td>الصافي</td><td class="num">' + fmt(net) + '</td></tr>' +
+          '<tr class="total"><td>إجمالي التكاليف</td><td class="num">' + fmt(costsTotal) + '</td></tr>' +
           '</table>' +
-          (feeMissing ? '<p class="note">⚠️ فيه ' + feeMissing + ' طرد متسلم من غير مقابل توصيل متسجل — حدد مقابل توصيل الطرد في «مركبتي والتكاليف» أو في الطرد نفسه، عشان الحساب يبقى صح.</p>' : '') +
           (km === 0 ? '<p class="note">مفيش بيانات بنزين/مسافة اليوم — سجّل مشوار من «مشوار جديد» (GPS أو يدوي أو بالمناطق)، أو سجّل تعبئة من «بنزين»، والتقرير هيحسب البنزين لوحده. باقي التقرير شغال عادي.</p>' :
             '<p class="muted">طريقة حساب البنزين: ' + (fuelMethod === 'actual' ? 'من تعبئاتك الفعلية — ' + esc(fuelNote) + '، وبتتقسم على الأيام لحد التعبئة الجاية.' : 'تقديري من سعر اللتر والاستهلاك — سجّل تعبئة تانية عشان نحسبها من فلوسك الفعلية.') + '</p>') +
           '<h3>التحصيل (COD)</h3>' +
@@ -2177,8 +2753,8 @@
           '<h3>الناقص</h3>' +
           '<p>لسه متسلمش: <b>' + missing.length + ' طرد</b> (مستلم أو متوزع ولسه مخلصش). ' + (missing.length ? 'راجع قايمة «شحنات اليوم».' : 'مفيش ناقص — كل الطرود مخلصة. 🎉') + '</p>' +
           '</div>';
-        lastReportText = 'تقرير يومي ' + label + '\nاستلمت: ' + received.length + ' شحنة\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + failed.length + '\nاتأجل لبكرة: ' + rescheduled.length + '\nرجع للشركة: ' + returned.length + '\nباقي: ' + missing.length + '\nالمفروض تستلم: ' + fmt(toCollectDay) + ' جنيه\nالصافي: ' + fmt(net) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه — المفروض يورّد: ' + fmt(codToRemit) + ' جنيه';
-        lastReportRows = [['تقرير يومي', label, 'استلمت', received.length], ['تقرير يومي', label, 'اتسلم', delivered.length], ['تقرير يومي', label, 'مرفوضة', failed.length], ['تقرير يومي', label, 'اتأجل', rescheduled.length], ['تقرير يومي', label, 'رجع للشركة', returned.length], ['تقرير يومي', label, 'المفروض تستلم (جنيه)', Math.round(toCollectDay)], ['تقرير يومي', label, 'الصافي (جنيه)', Math.round(net)], ['تقرير يومي', label, 'اتحصّل (جنيه)', Math.round(codCollected)], ['تقرير يومي', label, 'المفروض يورّد (جنيه)', Math.round(codToRemit)]];
+        lastReportText = 'تقرير يومي ' + label + '\nاستلمت: ' + received.length + ' شحنة\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + failed.length + '\nاتأجل لبكرة: ' + rescheduled.length + '\nرجع للشركة: ' + returned.length + '\nباقي: ' + missing.length + '\nالمفروض تستلم: ' + fmt(toCollectDay) + ' جنيه\nإجمالي التكاليف: ' + fmt(costsTotal) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه — المفروض يورّد: ' + fmt(codToRemit) + ' جنيه';
+        lastReportRows = [['تقرير يومي', label, 'استلمت', received.length], ['تقرير يومي', label, 'اتسلم', delivered.length], ['تقرير يومي', label, 'مرفوضة', failed.length], ['تقرير يومي', label, 'اتأجل', rescheduled.length], ['تقرير يومي', label, 'رجع للشركة', returned.length], ['تقرير يومي', label, 'المفروض تستلم (جنيه)', Math.round(toCollectDay)], ['تقرير يومي', label, 'إجمالي التكاليف (جنيه)', Math.round(costsTotal)], ['تقرير يومي', label, 'اتحصّل (جنيه)', Math.round(codCollected)], ['تقرير يومي', label, 'المفروض يورّد (جنيه)', Math.round(codToRemit)]];
         if (token !== reportRunToken) return; // تشغيل أحدث بدأ — متكتبش فوقه
         $('#report-output').innerHTML = html;
 
@@ -2194,8 +2770,7 @@
           var uDel = events.filter(function (e) { return e.user_id === uid && e.status === 'delivered' && inRange(e.event_at); });
           var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
           var uHand = 0; myExpenses.forEach(function (e) { if (e.user_id === uid && e.category === 'handover') uHand += num(e.amount); });
-          var uGross = 0; uDel.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); uGross += p ? num(p.fee) : 0; });
-          return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد • مقابل توصيله ' + fmt(uGross) + ' جنيه</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
+          return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
         }).join('');
         $('#report-per-courier').innerHTML = rows || '<p class="muted">مفيش بيانات لمناديب تحتك في الفترة دي.</p>';
       });
@@ -2231,8 +2806,7 @@
       var uDel = events.filter(function (e) { return e.user_id === u.id && e.status === 'delivered' && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO; });
       var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
       var uHand = 0; expenses.forEach(function (e) { if (e.user_id === u.id && e.category === 'handover' && e.expense_date >= fromISO && e.expense_date <= toISO) uHand += num(e.amount); });
-      var uGross = 0; uDel.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); uGross += p ? num(p.fee) : 0; });
-      return { user: u, delivered: uDel.length, cod: uCod, handed: uHand, gross: uGross, toRemit: uCod - uHand };
+      return { user: u, delivered: uDel.length, cod: uCod, handed: uHand, toRemit: uCod - uHand };
     });
   }
 
@@ -2256,11 +2830,10 @@
       var visible = visibleParcels(currentUser, users, parcels);
       var received = visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; });
       var codCollected = 0; delivered.forEach(function (e) { codCollected += num(e.cod_collected); });
-      var gross = 0; delivered.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); gross += p ? num(p.fee) : 0; });
       var myTrips = trips.filter(function (t) { return targetIds.indexOf(t.user_id) !== -1 && inRange(t.started_at); });
       var myExpenses = expenses.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && e.expense_date >= fromISO && e.expense_date <= toISO; });
       computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, 30, trips).then(function (costs) {
-        var net = gross - costs.fuel - costs.maint - costs.depr - costs.other;
+        var costsTotal = costs.fuel + costs.maint + costs.depr + costs.other;
         var handovers = 0; myExpenses.forEach(function (e) { if (e.category === 'handover') handovers += num(e.amount); });
         var perCourier = perCourierMoney(users.filter(function (u) { return targetIds.indexOf(u.id) !== -1; }), events, parcels, expenses, fromISO, toISO);
         var monthName = new Date(month + '-01T00:00:00').toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
@@ -2271,14 +2844,12 @@
           '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
           '<div class="stat amber"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجل</div></div>' +
           '</div>' +
-          '<div style="text-align:center;margin:8px 0"><div class="muted">صافي مكسب الشهر</div><div class="money ' + (net >= 0 ? 'pos' : 'neg') + '">' + fmtInt(net) + ' <small>جنيه</small></div></div>' +
           '<table class="report">' +
-          '<tr><td>إجمالي مقابل التوصيل (' + delivered.length + ' طرد)</td><td class="num">' + fmt(gross) + '</td></tr>' +
           '<tr><td>بنزين (' + fmt(costs.km) + ' كم)</td><td class="num">' + (costs.km === 0 ? '—' : '− ' + fmt(costs.fuel)) + '</td></tr>' +
           '<tr><td>صيانة</td><td class="num">− ' + fmt(costs.maint) + '</td></tr>' +
           '<tr><td>إهلاك</td><td class="num">− ' + fmt(costs.depr) + '</td></tr>' +
           '<tr><td>مصاريف مشوار</td><td class="num">− ' + fmt(costs.other) + '</td></tr>' +
-          '<tr class="total"><td>الصافي</td><td class="num">' + fmt(net) + '</td></tr>' +
+          '<tr class="total"><td>إجمالي التكاليف</td><td class="num">' + fmt(costsTotal) + '</td></tr>' +
           '</table>' +
           (costs.km === 0 ? '<p class="note">مفيش بيانات بنزين/مسافة في الشهر ده — سجّل مشاويرك (GPS أو يدوي أو بالمناطق) والتقرير هيحسب البنزين لوحده.</p>' :
             '<p class="muted">طريقة حساب البنزين: ' + (costs.fuelMethod === 'actual' ? 'من تعبئاتك الفعلية — ' + esc(costs.fuelNote) + '.' : 'تقديري من سعر اللتر والاستهلاك.') + '</p>') +
@@ -2287,11 +2858,11 @@
           '<div class="kv"><span><b>المفروض يورّد</b></span><b>' + fmt(codCollected - handovers) + ' جنيه</b></div>' +
           '<h3>لكل مندوب في الشهر</h3>' +
           (perCourier.map(function (r) {
-            return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + ' — سلّم ' + r.delivered + ' طرد • مقابل توصيله ' + fmt(r.gross) + ' جنيه</span><b>يجيب: ' + fmt(r.toRemit) + ' جنيه</b></div>';
+            return '<div class="kv"><span>👤 ' + esc(r.user.display_name) + ' — سلّم ' + r.delivered + ' طرد</span><b>يجيب: ' + fmt(r.toRemit) + ' جنيه</b></div>';
           }).join('') || '<p class="muted">مفيش بيانات.</p>') +
           '</div>';
-        lastReportText = 'تقرير شهري ' + monthName + '\nاستلمت: ' + received.length + '\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + rejected.length + '\nاتأجل: ' + rescheduled.length + '\nرجع: ' + returned.length + '\nالصافي: ' + fmt(net) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه';
-        lastReportRows = [['تقرير شهري', monthName, 'استلمت', received.length], ['تقرير شهري', monthName, 'اتسلم', delivered.length], ['تقرير شهري', monthName, 'مرفوضة', rejected.length], ['تقرير شهري', monthName, 'الصافي (جنيه)', Math.round(net)], ['تقرير شهري', monthName, 'اتحصّل (جنيه)', Math.round(codCollected)]];
+        lastReportText = 'تقرير شهري ' + monthName + '\nاستلمت: ' + received.length + '\nاتسلم: ' + delivered.length + '\nمرفوضة: ' + rejected.length + '\nاتأجل: ' + rescheduled.length + '\nرجع: ' + returned.length + '\nإجمالي التكاليف: ' + fmt(costsTotal) + ' جنيه\nاتحصّل: ' + fmt(codCollected) + ' جنيه';
+        lastReportRows = [['تقرير شهري', monthName, 'استلمت', received.length], ['تقرير شهري', monthName, 'اتسلم', delivered.length], ['تقرير شهري', monthName, 'مرفوضة', rejected.length], ['تقرير شهري', monthName, 'إجمالي التكاليف (جنيه)', Math.round(costsTotal)], ['تقرير شهري', monthName, 'اتحصّل (جنيه)', Math.round(codCollected)]];
         if (token !== reportRunToken) return;
         $('#report-output').innerHTML = html;
         renderPerCourierBlock(users, events, parcels, expenses, fromISO, toISO);
@@ -2372,16 +2943,13 @@
         var received = visible.filter(function (p) { return parcelDay(p) >= fromISO && parcelDay(p) <= toISO; });
         var toCollect = 0; received.forEach(function (p) { toCollect += totalOf(p); });
         var collected = 0; delivered.forEach(function (e) { collected += num(e.cod_collected); });
-        var gross = 0, feePer = 0;
-        delivered.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); gross += p ? num(p.fee) : 0; });
-        if (delivered.length) feePer = gross / delivered.length;
         var myTrips = trips.filter(function (t) { return targetIds.indexOf(t.user_id) !== -1 && (t.started_at || '').slice(0, 10) >= fromISO && (t.started_at || '').slice(0, 10) <= toISO; });
         var myExpenses = expenses.filter(function (e) { return targetIds.indexOf(e.user_id) !== -1 && e.expense_date >= fromISO && e.expense_date <= toISO; });
         var handovers = 0; myExpenses.forEach(function (e) { if (e.category === 'handover') handovers += num(e.amount); });
         var days = Math.max(1, Math.round((new Date(toISO) - new Date(fromISO)) / 86400000) + 1);
         return computeCostsFor(targetIds, myTrips, myExpenses, fuelLogs, days, trips).then(function (costs) {
-          var net = gross - costs.fuel - costs.maint - costs.depr - costs.other;
-          return { label: label, received: received.length, toCollect: toCollect, collected: collected, toRemit: collected - handovers, delivered: delivered.length, feePer: feePer, gross: gross, costs: costs, net: net };
+          var costsTotal = costs.fuel + costs.maint + costs.depr + costs.other;
+          return { label: label, received: received.length, toCollect: toCollect, collected: collected, toRemit: collected - handovers, delivered: delivered.length, costs: costs, costsTotal: costsTotal };
         });
       }
       var month = dateISO.slice(0, 7);
@@ -2397,20 +2965,18 @@
             '<div class="stat"><div class="num">' + fmtInt(m.collected) + '</div><div class="lbl">جنيه اتلمت فعلًا</div></div>' +
             '</div>' +
             '<div class="kv"><span>إجمالي المفروض يستلمه من العملاء</span><b>' + fmt(m.toCollect) + ' جنيه</b></div>' +
-            '<div class="kv"><span>مقابل التوصيل على الأوردر الواحد (متوسط)</span><b>' + fmt(m.feePer) + ' جنيه</b></div>' +
-            '<div class="kv"><span>إجمالي مقابل التوصيل (' + m.delivered + ' أوردر)</span><b>' + fmt(m.gross) + ' جنيه</b></div>' +
             '<div class="kv"><span>بنزين (' + fmt(m.costs.km) + ' كم)</span><b>' + (m.costs.km === 0 ? 'مفيش بيانات' : '− ' + fmt(m.costs.fuel) + ' جنيه') + '</b></div>' +
             (m.costs.km === 0 ? '<p class="note">مفيش بيانات بنزين/مسافة في الفترة دي.</p>' :
               '<p class="muted">البنزين: ' + (m.costs.fuelMethod === 'actual' ? 'من تعبئاتك الفعلية — ' + esc(m.costs.fuelNote) + '.' : 'تقديري من سعر اللتر والاستهلاك.') + '</p>') +
             '<div class="kv"><span>صيانة</span><b>− ' + fmt(m.costs.maint) + ' جنيه</b></div>' +
             '<div class="kv"><span>إهلاك</span><b>− ' + fmt(m.costs.depr) + ' جنيه</b></div>' +
             '<div class="kv"><span>مصاريف مشوار</span><b>− ' + fmt(m.costs.other) + ' جنيه</b></div>' +
-            '<div class="kv"><span><b>صافي فلوسك</b></span><b>' + fmt(m.net) + ' جنيه</b></div>' +
+            '<div class="kv"><span><b>إجمالي التكاليف</b></span><b>' + fmt(m.costsTotal) + ' جنيه</b></div>' +
             '<div class="kv"><span>لسه معاك تورّد</span><b>' + fmt(m.toRemit) + ' جنيه</b></div></div>';
         }
         var html = moneyCard(parts[0]) + moneyCard(parts[1]);
-        lastReportText = parts.map(function (m) { return m.label + ': استلم ' + m.received + ' أوردر بإجمالي ' + fmt(m.toCollect) + ' جنيه — مقابل توصيلك ' + fmt(m.feePer) + ' جنيه/أوردر — إجمالي مقابل التوصيل ' + fmt(m.gross) + ' جنيه — الصافي ' + fmt(m.net) + ' جنيه'; }).join('\n');
-        lastReportRows = parts.map(function (m) { return ['تقرير الفلوس', m.label, m.received, m.delivered, Math.round(m.toCollect), Math.round(m.collected), Math.round(m.gross), Math.round(m.net)]; });
+        lastReportText = parts.map(function (m) { return m.label + ': استلم ' + m.received + ' أوردر بإجمالي ' + fmt(m.toCollect) + ' جنيه — اتحصّل ' + fmt(m.collected) + ' جنيه — إجمالي التكاليف ' + fmt(m.costsTotal) + ' جنيه — لسه معاك تورّد ' + fmt(m.toRemit) + ' جنيه'; }).join('\n');
+        lastReportRows = parts.map(function (m) { return ['تقرير الفلوس', m.label, m.received, m.delivered, Math.round(m.toCollect), Math.round(m.collected), Math.round(m.costsTotal), Math.round(m.toRemit)]; });
         if (token !== reportRunToken) return;
         $('#report-output').innerHTML = html;
         renderPerCourierBlock(users, events, parcels, expenses, dateISO, dateISO);
@@ -2431,8 +2997,7 @@
       var uDel = events.filter(function (e) { return e.user_id === uid && e.status === 'delivered' && (e.event_at || '').slice(0, 10) >= fromISO && (e.event_at || '').slice(0, 10) <= toISO; });
       var uCod = 0; uDel.forEach(function (e) { uCod += num(e.cod_collected); });
       var uHand = 0; expenses.forEach(function (e) { if (e.user_id === uid && e.category === 'handover' && e.expense_date >= fromISO && e.expense_date <= toISO) uHand += num(e.amount); });
-      var uGross = 0; uDel.forEach(function (e) { var p = null; parcels.forEach(function (x) { if (x.id === e.parcel_id) p = x; }); uGross += p ? num(p.fee) : 0; });
-      return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد • مقابل توصيله ' + fmt(uGross) + ' جنيه</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
+      return '<div class="kv"><span>👤 ' + esc(u.display_name) + ' — سلّم ' + uDel.length + ' طرد</span><b>يجيب لك: ' + fmt(uCod - uHand) + ' جنيه</b></div>';
     }).join('');
     $('#report-per-courier').innerHTML = rows || '<p class="muted">مفيش بيانات لمناديب تحتك في الفترة دي.</p>';
   }
@@ -2509,7 +3074,9 @@
         (supabaseConfigured()
           ? '<p class="note ok">✅ Supabase متوصّل — المزامنة شغالة لما النت يرجع.</p>'
           : '<p class="note">⚠️ <b>وضع محلي فقط:</b> Supabase مش متوصّل لسه — البيانات على موبايلك بس، ونفس الحساب على موبايل تاني مش هيشوف نفس البيانات لحد ما توصّله. الطريقة في README (مشروع مجاني + schema.sql + حط الـ URL والـ key في config.js).</p>') +
-        '<p>بانتظار المزامنة: <b>' + items.length + ' سجل</b> • الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>' +
+        (supabaseConfigured()
+          ? '<p>بانتظار المزامنة: <b>' + items.length + ' سجل</b> • الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>'
+          : '<p>سجلات محفوظة على موبايلك: <b>' + items.length + '</b> (حساب الأدمن والإعدادات اللي بيتعملوا لوحدهم) — هتتزامن لوحدها أول ما توصّل Supabase. الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>') +
         '<button type="button" class="btn btn-block" id="sync-now-btn">🔄 زامن دلوقتي</button>';
       var b = $('#sync-now-btn');
       if (b) b.addEventListener('click', function () { syncOutbox().then(function () { renderSettings(); }); });
@@ -2706,17 +3273,21 @@
         var idx = manualOrder.indexOf(p.id);
         var num = idx === -1 ? '' : '<span class="badge st-delivered">' + (idx + 1) + '</span> ';
         return '<li data-manual-parcel="' + p.id + '" style="cursor:pointer">' +
-          '<div class="title">' + num + esc(p.recipient_name) + '</div>' +
+          '<div class="manual-row"><input type="checkbox" class="trip-check" data-manual-check="' + p.id + '"' + (idx === -1 ? '' : ' checked') + ' aria-label="رتّب الشحنة دي">' +
+          '<div class="row-body"><div class="title">' + num + esc(p.recipient_name) + '</div>' +
           '<div class="meta">' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + '</div>' +
-          '<div class="meta">' + esc(p.address) + '</div></li>';
+          '<div class="meta">' + esc(p.address) + '</div></div></div></li>';
       }).join('');
+      function toggleManual(id) {
+        var i = manualOrder.indexOf(id);
+        if (i === -1) manualOrder.push(id); else manualOrder.splice(i, 1);
+        renderManualTrip();
+      }
       $$('#manual-trip-list [data-manual-parcel]').forEach(function (li) {
-        li.addEventListener('click', function () {
-          var id = li.dataset.manualParcel;
-          var i = manualOrder.indexOf(id);
-          if (i === -1) manualOrder.push(id); else manualOrder.splice(i, 1);
-          renderManualTrip();
-        });
+        li.addEventListener('click', function () { toggleManual(li.dataset.manualParcel); });
+      });
+      $$('#manual-trip-list [data-manual-check]').forEach(function (cb) {
+        cb.addEventListener('click', function (e) { e.stopPropagation(); toggleManual(cb.dataset.manualCheck); });
       });
     });
   }
@@ -2854,6 +3425,7 @@
       if (!name || !address) { msg.textContent = 'اسم المستلم والعنوان إجباري.'; msg.className = 'form-msg err'; return; }
       if (total == null || total < 0) { msg.textContent = 'اكتب إجمالي مبلغ الشحنة.'; msg.className = 'form-msg err'; return; }
       var center = $('#p-center').value, village = $('#p-village').value;
+      if (!center || !village) { msg.textContent = 'اختار المركز والقرية.'; msg.className = 'form-msg err'; return; }
       var villageCustom = '';
       if (village === 'other') {
         villageCustom = $('#p-village-custom').value.trim();
@@ -2861,33 +3433,34 @@
       }
       var receivedDate = $('#p-received-date').value || todayISO();
       var deliveryDate = $('#p-delivery-date').value || receivedDate;
-      getVehicleSettings(currentUser.id).then(function (v) {
-        var parcel = {
-          id: uid(),
-          awb: $('#p-awb').value.trim(),
-          recipient_name: name,
-          recipient_phone: normalizePhone($('#p-phone').value),
-          address: address,
-          landmark: $('#p-landmark').value.trim(),
-          district: center,
-          governorate: 'المنوفية',
-          village: village, village_custom: villageCustom,
-          lat: $('#p-lat').value ? num($('#p-lat').value) : null,
-          lng: $('#p-lng').value ? num($('#p-lng').value) : null,
-          parcel_value: total, cod_amount: total, total_amount: total,
-          fee: $('#p-fee').value ? num($('#p-fee').value) : num(v.fee_per_parcel),
-          status: 'pending', failure_reason: '', rejection_reason: '', rejection_custom: '',
-          received_date: receivedDate,
-          delivery_date: deliveryDate,
-          assigned_to: null, handed_to: null,
-          created_by: currentUser.id,
-          created_at: new Date().toISOString(), updated_at: new Date().toISOString()
-        };
-        return saveRecord('parcels', parcel).then(function () {
-          msg.textContent = '✅ الشحنة اتسجلت.'; msg.className = 'form-msg ok';
-          e.target.reset();
-          setTimeout(function () { showScreen('my-parcels'); }, 600);
-        });
+      var parcel = {
+        id: uid(),
+        awb: $('#p-awb').value.trim(),
+        recipient_name: name,
+        recipient_phone: normalizePhone($('#p-phone').value),
+        address: address,
+        landmark: '',
+        district: center,
+        governorate: 'المنوفية',
+        village: village, village_custom: villageCustom,
+        lat: null,
+        lng: null,
+        parcel_value: total, cod_amount: total, total_amount: total,
+        fee: 0,
+        status: 'pending', failure_reason: '', rejection_reason: '', rejection_custom: '',
+        return_reason: '', return_custom: '',
+        received_date: receivedDate,
+        delivery_date: deliveryDate,
+        assigned_to: null, handed_to: null,
+        created_by: currentUser.id,
+        created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+      };
+      saveRecord('parcels', parcel).then(function () {
+        msg.textContent = '✅ الشحنة اتسجلت.'; msg.className = 'form-msg ok';
+        // العميل بيتحفظ لوحده عشان المرة الجاية يتملا تلقائي
+        upsertCustomer({ name: name, phone: parcel.recipient_phone, address: address, district: center, village: village, village_custom: villageCustom });
+        e.target.reset();
+        setTimeout(function () { showScreen('my-parcels'); }, 600);
       });
     });
 
@@ -3122,7 +3695,6 @@
         v.fuel_type = $('#v-fuel-type').value;
         v.fuel_price_per_litre = num($('#v-price').value, FUEL_PRICES[$('#v-fuel-type').value]);
         v.km_per_litre = $('#v-kml').value ? num($('#v-kml').value) : (DEFAULT_KML[v.vehicle_type] || 30);
-        v.fee_per_parcel = num($('#v-fee').value);
         v.purchase_price = $('#v-purchase').value ? num($('#v-purchase').value) : null;
         v.resale_value = $('#v-resale').value ? num($('#v-resale').value) : null;
         v.lifetime_km = $('#v-lifetime').value ? num($('#v-lifetime').value) : null;
@@ -3176,6 +3748,60 @@
       a.href = URL.createObjectURL(blob); a.download = 'report-' + reportTab + '-' + todayISO() + '.csv'; a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
     });
+
+    // تنبيه آخر اليوم + نسخة احتياطية (الرئيسية)
+    var bell = $('#reminder-bell');
+    if (bell) bell.addEventListener('click', function () {
+      todaysPendingCount().then(function (cnt) {
+        var m = $('#reminder-msg');
+        if (m) { m.textContent = cnt ? ('🔔 لسه معلّق ' + cnt + ' شحنة النهاردة — خلّصهم قبل ما اليوم يخلص.') : '✅ مفيش شحنات معلقة النهاردة.'; m.className = 'form-msg ' + (cnt ? 'err' : 'ok'); }
+      });
+    });
+    var remT = $('#reminder-toggle-btn');
+    if (remT) remT.addEventListener('click', function () {
+      getReminderOn().then(function (on) {
+        var next = !on;
+        if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+          try { Notification.requestPermission().catch(function () {}); } catch (e) {}
+        }
+        return setReminderOn(next).then(function () {
+          remT.textContent = next ? '🔔 التنبيه شغال — دوس عشان توقفه' : '🔔 فكّرني آخر اليوم';
+        });
+      });
+    });
+    var bk = $('#backup-btn');
+    if (bk) bk.addEventListener('click', function () { downloadBackup(); });
+    // تقرير (تاب جديد): يوم / فترة + تنزيل
+    $$('#report2-mode .chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        $$('#report2-mode .chip').forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+        chip.setAttribute('aria-pressed', 'true');
+        report2Mode = chip.dataset.mode;
+        var dw = $('#report2-day-wrap'), rw = $('#report2-range-wrap');
+        if (dw) dw.hidden = report2Mode !== 'day';
+        if (rw) rw.hidden = report2Mode !== 'range';
+      });
+    });
+    var r2run = $('#report2-run-btn'); if (r2run) r2run.addEventListener('click', runReportTab);
+    var r2pdf = $('#report2-pdf-btn'); if (r2pdf) r2pdf.addEventListener('click', downloadReportPDF);
+    var r2img = $('#report2-img-btn'); if (r2img) r2img.addEventListener('click', downloadReportImage);
+    // شحناتي: بحث + فلترة
+    var mps = $('#my-parcels-search');
+    if (mps) mps.addEventListener('input', function () { myParcelsSearch = mps.value.trim(); renderMyParcels(); });
+    $$('#my-parcels-filter .chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        $$('#my-parcels-filter .chip').forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+        chip.setAttribute('aria-pressed', 'true');
+        myParcelsFilter = chip.dataset.filter;
+        renderMyParcels();
+      });
+    });
+    // عملاء: بحث
+    var cs = $('#customers-search');
+    if (cs) cs.addEventListener('input', function () { customersSearch = cs.value.trim(); renderCustomers(); });
+    // تفاصيل الطرد: سبب الإرجاع
+    var prr = $('#pd-return-reason');
+    if (prr) prr.addEventListener('change', function () { var w = $('#pd-return-custom-wrap'); if (w) w.hidden = prr.value !== 'other'; });
 
     // إعدادات
     $('#sync-status').addEventListener('click', function () { syncOutbox().then(function () { updateSyncBadge(); }); });
