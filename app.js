@@ -359,7 +359,16 @@
      بس في العرض: المؤجلة اللي تاريخ تسليمها <= اليوم المعروض
      تتعامل كمعلقة عادية (في العدادات والفلترة والشارات)؛ واللي
      تاريخها لسه مجاش وتاريخ تأجيلها = اليوم المعروض تفضل مؤجلة. */
-  var APP_VERSION = 'v19'; // لازم يفضل مطابق لاسم الكاش في sw.js
+  /* ---------- رقم النسخة المعروض (بند 72) ----------
+     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.19.
+     - الـ MINOR بيزيد واحد مع كل جولة تعديلات (1.20، 1.21...).
+     - بعد تعديلين-تلاتة، لما التطبيق يستقر، الـ MAJOR بيبقى 2
+       والـ MINOR بيتصفّر (2.0)، وبعدها 2.1 و2.2 و2.3 وهكذا.
+     - ده رقم عرض بس، ومفصول عن اسم الكاش الداخلي في sw.js
+       (delivery-courier-v19) — مفيش قاعدة إنه يطابق الكاش. */
+  var APP_MAJOR = 1;
+  var APP_MINOR = 19;
+  var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.19
   function parcelDisplayStatus(p, viewedDate) {
     if (p.status === 'rescheduled' && viewedDate && parcelDay(p) && parcelDay(p) <= viewedDate) return 'pending';
     return p.status;
@@ -1490,6 +1499,9 @@
      من غير تنبيهات مزعجة (silent). الشارة في الهيدر بتوضح العدد
      اللي لسه مستني. لو Supabase مش متوصّل أصلًا، مفيش حاجة تتزامن
      والبيانات بتفضل محلية — وده مذكور في README صراحة. */
+  // بند 73: آخر خطأ مزامنة — بيتعرض في التنبيه وفي بطاقة الإعدادات
+  // عشان فشل الرفع ميبقاش "0 من 7" من غير سبب يتقال.
+  var lastSyncError = '';
   function syncOutbox(opts) {
     opts = opts || {};
     var silent = !!opts.silent;
@@ -1504,6 +1516,7 @@
       return dbGetAll('outbox').then(function (items) {
         if (!items.length) { if (!silent) alert('مفيش حاجة بانتظار المزامنة — كل حاجة متزامنة.'); return true; }
         var chain = Promise.resolve(0);
+        var firstErr = '';
         items.forEach(function (item) {
           chain = chain.then(function (done) {
             // حوّل السجل المحلي لأعمدة Supabase بس: الحقول المحلية
@@ -1521,13 +1534,22 @@
             }
             return p.then(function (res) {
               if (!res.error) return dbDelete('outbox', item.id).then(function () { return done + 1; });
+              // بند 73: احتفظ بأول خطأ — الرسالة الفنية (مثلاً
+              // duplicate key أو foreign key) هي اللي بتقول ليه
+              // الرفع فشل، فبتتقال للمستخدم بدل "0 من 7" ساكتة.
+              if (!firstErr) firstErr = (res.error && (res.error.code ? res.error.code + ': ' : '') + (res.error.message || 'خطأ من السحابة')) || 'خطأ من السحابة';
               return done;
-            }).catch(function () { return done; });
+            }).catch(function (e) {
+              if (!firstErr) firstErr = (e && e.message) || 'تعذّر الاتصال بالسحابة';
+              return done;
+            });
           });
         });
         return chain.then(function (done) {
           updateSyncBadge();
-          if (!silent) alert('اتزامن ' + done + ' من ' + items.length + ' سجل. لو فيه حاجة فشلت، هتفضل في قائمة الانتظار وتتحاول تاني.');
+          if (done === items.length) lastSyncError = '';
+          else if (firstErr) lastSyncError = firstErr;
+          if (!silent) alert('اتزامن ' + done + ' من ' + items.length + ' سجل.' + (done < items.length ? (firstErr ? ' خطأ: ' + firstErr + '.' : '') + ' اللي فشل هيفضل في قائمة الانتظار وتتحاول تاني.' : ''));
           return done === items.length;
         });
       });
@@ -1671,13 +1693,133 @@
       });
     });
   }
+  /* ---------- بند 73: تبنّي id المستخدم البعيد عند تعارض الاسم ----------
+     المشكلة: لو بيانات الموبايل اتمسحت (أو اتثبّت من جديد) بيتعمل
+     حساب أدمن ESLAM جديد بـ id مختلف، والـ upsert بتاعه بيفشل على
+     السحابة (username مكرر — unique)، وكل الـ upserts اللي بتشاور
+     على الـ id الجديد بتفشل (foreign key) — فالمزامنة كلها بتقف
+     "0 من N" من غير سبب ظاهر. الحل: في السحب، بعد ما ينزّل جدول
+     المستخدمين، لو فيه مستخدم محلي بنفس اسم مستخدم بعيد بس id
+     مختلف، ولسه متزامنش (ليه upsert معلّق في الـ outbox)، اعتمد
+     الـ id البعيد وحوّل كل الإشارات المحلية ليه (شحنات، أحداث،
+     عملاء، تعيينات، مصاريف، بنزين، رحلات، إعدادات مركبة، والـ
+     outbox نفسه)، وامسح السجل المحلي المكرر. ده بيصلّح الفشل
+     الكامل من جذره — الرفع اللي بعده بينجح. */
+  var USER_REF_FIELDS = {
+    parcels: ['created_by', 'assigned_to', 'handed_to'],
+    events: ['user_id'],
+    assignments: ['from_user_id', 'to_user_id'],
+    customers: ['created_by'],
+    expenses: ['user_id'],
+    fuel: ['user_id'],
+    trips: ['user_id']
+  };
+  function adoptOneUserId(oldId, newId) {
+    oldId = String(oldId); newId = String(newId);
+    function rewriteRec(rec, fields) {
+      var changed = false;
+      fields.forEach(function (f) { if (rec[f] != null && String(rec[f]) === oldId) { rec[f] = newId; changed = true; } });
+      return changed;
+    }
+    var chain = Promise.resolve();
+    Object.keys(USER_REF_FIELDS).forEach(function (store) {
+      chain = chain.then(function () {
+        return dbGetAll(store).then(function (rows) {
+          var w = Promise.resolve();
+          rows.forEach(function (r) { if (rewriteRec(r, USER_REF_FIELDS[store])) w = w.then(function () { return dbPut(store, r); }); });
+          return w;
+        });
+      });
+    });
+    // إعدادات المركبة والمناطق: مفاتيحها فيها الـ id (vehicle_<id> / areas_<id>)
+    chain = chain.then(function () {
+      return dbGetAll('settings').then(function (rows) {
+        var w = Promise.resolve();
+        rows.forEach(function (r) {
+          var sid = String(r.id || '');
+          if (sid === 'vehicle_' + oldId || sid === 'areas_' + oldId) {
+            var nr = Object.assign({}, r, { id: (sid.indexOf('vehicle_') === 0 ? 'vehicle_' : 'areas_') + newId });
+            if (nr.user_id != null && String(nr.user_id) === oldId) nr.user_id = newId;
+            w = w.then(function () { return dbDelete('settings', r.id).then(function () { return dbPut('settings', nr); }); });
+          } else if (r.user_id != null && String(r.user_id) === oldId) {
+            r.user_id = newId;
+            w = w.then(function () { return dbPut('settings', r); });
+          }
+        });
+        return w;
+      });
+    });
+    // الـ outbox: أعد كتابة الإشارات في الـ upserts المعلّقة،
+    // وامسح الـ upsert بتاع المستخدم المكرر نفسه.
+    chain = chain.then(function () {
+      return dbGetAll('outbox').then(function (items) {
+        var w = Promise.resolve();
+        items.forEach(function (it) {
+          if (it.op !== 'upsert' || !it.record) return;
+          if (it.table === 'users' && String(it.record.id) === oldId) {
+            w = w.then(function () { return dbDelete('outbox', it.id); });
+            return;
+          }
+          var changed = false;
+          if (USER_REF_FIELDS[it.table]) changed = rewriteRec(it.record, USER_REF_FIELDS[it.table]) || changed;
+          if (it.table === 'vehicle_settings') {
+            if (it.record.user_id != null && String(it.record.user_id) === oldId) { it.record.user_id = newId; changed = true; }
+            if (String(it.record.id || '') === 'vehicle_' + oldId) { it.record.id = 'vehicle_' + newId; changed = true; }
+          }
+          if (changed) w = w.then(function () { return dbPut('outbox', it); });
+        });
+        return w;
+      });
+    });
+    // امسح المستخدم المحلي المكرر، ولو هو الحالي حدّث الجلسة
+    chain = chain.then(function () { return dbDelete('users', oldId); });
+    chain = chain.then(function () {
+      if (currentUser && String(currentUser.id) === oldId) {
+        return dbGet('users', newId).then(function (u) {
+          if (u) { currentUser = u; setSessionId(newId); }
+        });
+      }
+    });
+    return chain;
+  }
+  function adoptRemoteUserIds(client) {
+    return fetchSupaAll(client, 'users', 'id').then(function (res) {
+      if (!res.ok) return 0;
+      return dbGetAll('users').then(function (locals) {
+        var byName = {};
+        res.rows.forEach(function (r) { byName[normalizeUsername(r.username || '')] = r; });
+        var pairs = [];
+        locals.forEach(function (l) {
+          var remote = byName[normalizeUsername(l.username || '')];
+          if (remote && String(remote.id) !== String(l.id)) pairs.push({ local: l, remote: remote });
+        });
+        if (!pairs.length) return 0;
+        return dbGetAll('outbox').then(function (items) {
+          var pendingUsers = {};
+          items.forEach(function (it) { if (it.table === 'users' && it.op === 'upsert' && it.record) pendingUsers[String(it.record.id)] = true; });
+          // اعتمد البعيد بس للمحلي اللي لسه متزامنش — اللي اتزامن
+          // قبل كده هو الأصل، ومتلمسوش.
+          var todo = pairs.filter(function (pr) { return pendingUsers[String(pr.local.id)]; });
+          if (!todo.length) return 0;
+          var chain = Promise.resolve(0);
+          todo.forEach(function (pr) {
+            chain = chain.then(function (n) { return adoptOneUserId(pr.local.id, pr.remote.id).then(function () { return n + 1; }); });
+          });
+          return chain;
+        });
+      });
+    }).catch(function () { return 0; });
+  }
   function pullAllStores(client) {
     var totals = { ok: true, added: 0, updated: 0, removed: 0 };
     // المستخدمين الأول — الشجرة محتاجاهم عشان نحسب الظاهر للباقي
     return pullOneStore(client, PULL_DEFS[0], { me: currentUser, users: [], visIds: [] }).then(function (r0) {
       totals.added += r0.added; totals.updated += r0.updated; totals.removed += r0.removed;
       if (!r0.ok) { totals.ok = false; return totals; }
-      return dbGetAll('users').then(function (users) {
+      // بند 73: تبنّي id البعيد قبل سحب باقي الجداول — عشان الشجرة
+      // والفلاتر تتحسب على الـ id الصح، والرفع اللي بعده ينجح.
+      return adoptRemoteUserIds(client).then(function () {
+        return dbGetAll('users').then(function (users) {
         var ctx = { me: currentUser, users: users, visIds: visibleUserIds(currentUser, users) };
         var chain = Promise.resolve();
         PULL_DEFS.slice(1).forEach(function (def) {
@@ -1689,6 +1831,7 @@
           });
         });
         return chain.then(function () { return totals; });
+        });
       });
     });
   }
@@ -2974,8 +3117,13 @@
         if (w) w.hidden = villageSel.value !== 'other';
       });
     }
-    var rd = $('#p-received-date'); if (rd && !rd.value) rd.value = shipmentsDate || todayISO();
-    var dd = $('#p-delivery-date'); if (dd && !dd.value) dd.value = shipmentsDate || todayISO();
+    // بند 73: شحنة جديدة بتتضاف "النهاردة" — تاريخ الاستلام والتسليم
+    // الافتراضي لازم يبقى النهاردة، مش shipmentsDate (تاريخ شاشة
+    // "شحنات اليوم"/الرئيسية اللي المستخدم ممكن يكون بيتصفّحه).
+    // القاعدة القديمة كانت بتورّث تاريخ مستقبلي متصفَّح (مثلاً 2/12)
+    // لشحنة اتضافت 29/11، فكانت بتختفي من شحناتي يوم 29/11 خالص.
+    var rd = $('#p-received-date'); if (rd && !rd.value) rd.value = todayISO();
+    var dd = $('#p-delivery-date'); if (dd && !dd.value) dd.value = todayISO();
     // عميل محفوظ؟ اكتب التليفون يظهر لك على طول وتختاره
     var ph = $('#p-phone');
     if (ph && !ph.dataset.bound) {
@@ -4006,6 +4154,7 @@
           : '<p>سجلات محفوظة على موبايلك: <b>' + items.length + '</b> (حساب الأدمن والإعدادات اللي بيتعملوا لوحدهم) — هتتزامن لوحدها أول ما توصّل Supabase. الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>') +
         '<button type="button" class="btn btn-block" id="sync-now-btn">🔄 زامن دلوقتي</button>' +
         '<button type="button" class="btn btn-block" id="pull-now-btn">⬇️ حدّث من السيرفر</button>' +
+        (lastSyncError ? '<p class="note err">⚠️ آخر خطأ في المزامنة: ' + esc(String(lastSyncError).slice(0, 160)) + '</p>' : '') +
         '<p class="muted">إصدار التطبيق: <b>' + APP_VERSION + '</b> — لو الإصدار عندك أقدم، امسح كاش الموقع وافتح اللينك تاني.</p>';
       var b = $('#sync-now-btn');
       if (b) b.addEventListener('click', function () { syncOutbox().then(function () { renderSettings(); }); });
