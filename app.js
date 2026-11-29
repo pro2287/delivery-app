@@ -383,6 +383,7 @@
      لما تسجّل عميل مرة (اسم + تليفون + عنوان) بيتحفظ، ولما تكتب
      تليفونه تاني في "إضافة شحنة" بيظهر لك وتختاره على طول. */
   var prefillCustomer = null;
+  var currentCustomerReportId = null;
   var customersSearch = '';
   function upsertCustomer(c) {
     var phone = normalizePhone(c.phone || '');
@@ -451,7 +452,8 @@
           '<div class="meta">📞 ' + esc(c.phone || '—') + ' • ' + cnt + ' شحنة</div>' +
           '<div class="meta">' + esc(villageLabel(c) + (c.district ? ' — ' + c.district : '')) + '</div>' +
           '<div class="meta">' + esc(c.address || '') + '</div>' +
-          '<div style="margin-top:8px"><button type="button" class="btn btn-secondary btn-sm" data-add-parcel-for="' + c.id + '">➕ إضافة شحنة</button></div></li>';
+          '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-secondary btn-sm" data-add-parcel-for="' + c.id + '">➕ إضافة شحنة</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-customer-report="' + c.id + '">📊 تقرير</button></div></li>';
       }).join('');
       $('#customers-empty').style.display = list.length ? 'none' : '';
       $$('#customers-list [data-customer-id]').forEach(function (li) {
@@ -471,6 +473,77 @@
           showScreen('parcel-add');
         });
       });
+      $$('#customers-list [data-customer-report]').forEach(function (btn) {
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var c = null; customers.forEach(function (x) { if (x.id === btn.dataset.customerReport) c = x; });
+          if (!c) return;
+          currentCustomerReportId = c.id;
+          showScreen('customer-report');
+        });
+      });
+    });
+  }
+
+  /* ---------- تقرير عميل واحد: كام مرة اتعاملت معاه + إجمالي شحناته ----------
+     الافتراضي من بداية السنة لحد النهاردة، وممكن يختار فترة تانية (من إلى). */
+  function showCustomerReport() {
+    var y = new Date().getFullYear();
+    var f = $('#customer-report-from'); if (f && !f.value) f.value = y + '-01-01';
+    var t = $('#customer-report-to'); if (t && !t.value) t.value = todayISO();
+    runCustomerReport();
+  }
+  function runCustomerReport() {
+    if (!currentUser || !currentCustomerReportId) return;
+    var fromISO = $('#customer-report-from').value || (new Date().getFullYear() + '-01-01');
+    var toISO = $('#customer-report-to').value || todayISO();
+    if (fromISO > toISO) { var t = fromISO; fromISO = toISO; toISO = t; }
+    var out = $('#customer-report-output');
+    Promise.all([dbGetAll('users'), dbGetAll('customers'), dbGetAll('parcels')]).then(function (all) {
+      var users = all[0], customers = all[1], parcels = all[2];
+      var c = null; customers.forEach(function (x) { if (x.id === currentCustomerReportId) c = x; });
+      if (!c) { out.innerHTML = '<p class="muted">العميل ده مش موجود.</p>'; return; }
+      var title = $('#customer-report-title');
+      if (title) title.textContent = '📊 تقرير — ' + (c.name || 'عميل');
+      var mine = visibleParcels(currentUser, users, parcels);
+      var phone = normalizePhone(c.phone);
+      var list = mine.filter(function (p) {
+        if (normalizePhone(p.recipient_phone) !== phone) return false;
+        var d = parcelDay(p); return d >= fromISO && d <= toISO;
+      });
+      list.sort(function (a, b) { return String(parcelDay(a)).localeCompare(parcelDay(b)); });
+      function sum(arr) { var t2 = 0; arr.forEach(function (p) { t2 += totalOf(p); }); return t2; }
+      var delivered = list.filter(function (p) { return p.status === 'delivered'; });
+      var rejected = list.filter(function (p) { return p.status === 'rejected'; });
+      var rescheduled = list.filter(function (p) { return p.status === 'rescheduled'; });
+      var pending = list.filter(function (p) { return p.status === 'pending' || p.status === 'assigned'; });
+      var returned = list.filter(function (p) { return p.status === 'returned'; });
+      var label = 'من ' + fmtDateDMY(fromISO) + ' إلى ' + fmtDateDMY(toISO);
+      var firstDay = list.length ? fmtDateDMY(parcelDay(list[0])) : '—';
+      var lastDay = list.length ? fmtDateDMY(parcelDay(list[list.length - 1])) : '—';
+      var html = '<div class="card"><h3>👤 ' + esc(c.name || '—') + '</h3>' +
+        '<p class="muted">📞 ' + esc(c.phone || '—') + ' • ' + esc(villageLabel(c) + (c.district ? ' — ' + c.district : '')) + '</p>' +
+        '<p class="muted">الفترة: ' + esc(label) + '</p>' +
+        '<div class="stat-grid">' +
+        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">مرة اتعاملت معاه</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(sum(list)) + '</div><div class="lbl">جنيه إجمالي شحناته</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">اتسلمت ✓</div></div>' +
+        '<div class="stat green"><div class="num">' + fmtInt(sum(delivered)) + '</div><div class="lbl">جنيه اتسلم</div></div>' +
+        '<div class="stat amber"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">اترفضت ✗</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">اتأجلت</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(returned.length) + '</div><div class="lbl">مرتجع</div></div>' +
+        '</div>' +
+        '<div class="kv"><span>أول شحنة في الفترة</span><b>' + esc(firstDay) + '</b></div>' +
+        '<div class="kv"><span>آخر شحنة في الفترة</span><b>' + esc(lastDay) + '</b></div>' +
+        '<div class="kv"><span>متوسط مبلغ الشحنة</span><b>' + fmt(list.length ? Math.round(sum(list) / list.length) : 0) + ' جنيه</b></div>' +
+        '<div class="report-section"><h3>📋 شحناته (' + list.length + ')</h3>' +
+        (list.length ? '<div style="overflow-x:auto"><table class="report report-table"><thead><tr><th>رقم الشحنة</th><th>التاريخ</th><th class="num">المبلغ</th><th>الحالة</th></tr></thead><tbody>' +
+          list.map(function (p, i) {
+            return '<tr><td>' + esc(p.awb ? p.awb : ('#' + (i + 1))) + '</td><td>' + esc(fmtDateDMY(parcelDay(p))) + '</td><td class="num">' + fmtInt(totalOf(p)) + '</td><td>' + esc(reportStatusText(p)) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' : '<p class="muted">مفيش شحنات للعميل ده في الفترة دي.</p>') +
+        '</div></div>';
+      out.innerHTML = html;
     });
   }
 
@@ -969,7 +1042,7 @@
       name = 'home';
     }
     // من غير دخول: الصفحة الرئيسية والتسجيل وإنشاء الحساب بس
-    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin', 'trip-order', 'report', 'customers'].indexOf(name) !== -1) {
+    if (!currentUser && ['home', 'shipments', 'pending', 'costs', 'edit-ui', 'parcels', 'parcel-add', 'parcel-detail', 'scan', 'assign', 'users', 'user-add', 'trip', 'fuel', 'expenses', 'vehicle', 'reports', 'settings', 'my-parcels', 'account', 'admin', 'trip-order', 'report', 'customers', 'customer-report'].indexOf(name) !== -1) {
       name = 'landing';
     }
     currentScreen = name;
@@ -990,6 +1063,7 @@
     if (name === 'trip-order') { initTripBox(); renderManualTrip(); }
     if (name === 'report') renderReportTab();
     if (name === 'customers') renderCustomers();
+    if (name === 'customer-report') showCustomerReport();
     if (name === 'account') renderAccount();
     if (name === 'admin') renderAdmin();
     if (name === 'shipments') renderShipments();
@@ -4005,6 +4079,7 @@
       });
     });
     var r2run = $('#report2-run-btn'); if (r2run) r2run.addEventListener('click', runReportTab);
+    var crRun = $('#customer-report-run-btn'); if (crRun) crRun.addEventListener('click', runCustomerReport);
     var r2pdf = $('#report2-pdf-btn'); if (r2pdf) r2pdf.addEventListener('click', downloadReportPDF);
     var r2img = $('#report2-img-btn'); if (r2img) r2img.addEventListener('click', downloadReportImage);
     // شحناتي: بحث + فلترة

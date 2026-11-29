@@ -817,6 +817,27 @@
       <p class="empty-state" id="customers-empty">لسه مفيش عملاء محفوظين — سجّل شحنة وهيتحفظ العميل لوحده.</p>
     </section>
 
+    <!-- ===== تقرير عميل: إجمالي شحنات عميل واحد ===== -->
+    <section class="screen" data-screen="customer-report" id="screen-customer-report" aria-label="تقرير العميل">
+      <button type="button" class="back-link" data-goto="customers">← رجوع للعملاء</button>
+      <h2 id="customer-report-title">📊 تقرير العميل</h2>
+      <div class="card">
+        <p class="muted">من بداية السنة لحد النهاردة — أو اختار فترة تانية.</p>
+        <div class="row2">
+          <div>
+            <label for="customer-report-from">من يوم</label>
+            <input type="date" id="customer-report-from" name="from" lang="ar">
+          </div>
+          <div>
+            <label for="customer-report-to">إلى يوم</label>
+            <input type="date" id="customer-report-to" name="to" lang="ar">
+          </div>
+        </div>
+        <button type="button" class="btn btn-block" id="customer-report-run-btn">📊 اعرض التقرير</button>
+      </div>
+      <div id="customer-report-output"></div>
+    </section>
+
     <!-- ===== admin: المستخدمين + تحليل كل مندوب + تعديل الواجهة ===== -->
     <section class="screen" data-screen="admin" id="screen-admin" aria-label="admin">
       <h2>🛡️ admin</h2>
