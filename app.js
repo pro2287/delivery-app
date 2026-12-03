@@ -7,8 +7,9 @@
    - ده مش تطبيق شركة ولا تطبيق عميل: مفيش عميل بيكتب حاجة هنا.
      المندوب هو اللي بيسجل الطرود وبيعلّم عليها بنفسه، لنفسه
      وللمشرف/الأدمن بتاعه.
-   - الحسابات: إسلام هو الأدمن الوحيد (بيتعمل لوحده أول مرة،
-     ESLAM / 2287 — وغيّر كلمة السر من الإعدادات)، والباقي
+   - الحسابات: إسلام هو الأدمن الوحيد (حسابه موجود على السيرفر،
+     ومبيتعملش محليًا على متصفح جديد — الدخول من متصفح جديد
+     بينزّله من السيرفر)، والباقي
      مستخدمين عاديين من غير اختيار دور عند التسجيل. كل مستخدم
      يقدر يضيف مستخدم تحته، وبيشوف شغله وشغل اللي تحته بس.
      الأدمن بيشوف الكل. اللي بيظهر في التطبيق هو الاسم بس
@@ -351,8 +352,12 @@
      كمان (rescheduled_from) لحد ما ييجي يومها — ففي يوم التأجيل تظهر
      كمؤجلة، وفي يومها ترجع معلقة عادية (flipRescheduledDue بيقلبها
      pending تلقائي لما تاريخها ييجي). */
+  /* جولة 15 — بند 13: المؤجلة بتفضل في اليومين — يوم تأجيلها الأصلي
+     (rescheduled_from) ويومها الجديد (delivery_date) — من غير ما
+     تتقيد بالحالة المخزنة (بعد قلبها لمعلقة لما يومها ييجي، أو بعد
+     ما تتسلم/تترفض في يومها الجديد، لسه باينة في يوم التأجيل). */
   function parcelDayMatches(p, dayISO) {
-    return parcelDay(p) === dayISO || (p.status === 'rescheduled' && p.rescheduled_from === dayISO);
+    return parcelDay(p) === dayISO || p.rescheduled_from === dayISO;
   }
   /* ---------- جولة 10 — بند 70: الحالة المعروضة للمؤجلة ----------
      الحالة المخزنة بتفضل 'rescheduled' لحد ما القلب التلقائي
@@ -361,19 +366,22 @@
      تتعامل كمعلقة عادية (في العدادات والفلترة والشارات)؛ واللي
      تاريخها لسه مجاش وتاريخ تأجيلها = اليوم المعروض تفضل مؤجلة. */
   /* ---------- رقم النسخة المعروض (بند 72) ----------
-     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.22.
-     - الـ MINOR بيزيد واحد مع كل جولة تعديلات (1.20، 1.21، 1.22...).
+     العرض للمستخدم = MAJOR.MINOR — دلوقتي 1.23.
+     - الـ MINOR بيزيد واحد مع كل جولة تعديلات (1.20، 1.21، 1.22، 1.23...).
      - بعد تعديلين-تلاتة، لما التطبيق يستقر، الـ MAJOR بيبقى 2
        والـ MINOR بيتصفّر (2.0)، وبعدها 2.1 و2.2 و2.3 وهكذا.
      - ده رقم عرض بس، ومفصول عن اسم الكاش الداخلي في sw.js
        (delivery-courier-v23) — مفيش قاعدة إنه يطابق الكاش. */
   var APP_MAJOR = 1;
-  var APP_MINOR = 22;
+  var APP_MINOR = 23;
   var APP_VERSION = APP_MAJOR + '.' + APP_MINOR; // اللي بيشوفه المستخدم: 1.22
   function parcelDisplayStatus(p, viewedDate) {
     // جولة 13 — بند 76: "مرتجع" مبقتش حالة — شحنة قديمة حالتها
     // 'returned' بتتعرض كمرفوضة (قضيتها مقفولة مرتجع للشركة).
     if (p.status === 'returned') return 'rejected';
+    // جولة 15 — بند 13: يوم التأجيل الأصلي يغلب أي حالة لاحقة —
+    // في يوم تأجيلها بتتعرض مؤجلة حتى لو اتسلمت/اترفضت في يومها الجديد.
+    if (viewedDate && p.rescheduled_from && p.rescheduled_from === viewedDate) return 'rescheduled';
     if (p.status === 'rescheduled' && viewedDate && parcelDay(p) && parcelDay(p) <= viewedDate) return 'pending';
     return p.status;
   }
@@ -484,6 +492,66 @@
   /* إجمالي مبلغ الشحنة — اللي المفروض يستلمه من العميل. الطرود
      القديمة مفيهاش total_amount، فبنرجع لـ cod_amount. */
   function totalOf(p) { return num(p.total_amount != null && p.total_amount !== '' ? p.total_amount : p.cod_amount); }
+  /* ---------- جولة 15 — دالة واحدة مشتركة للأرقام (بند 5) ----------
+     "المفروض تستلم = المسلّم فقط" — أي رقم "فلوس معاك" في أي شاشة
+     (الرئيسية / حسابي / التقارير) بيتحسب من المسلّم بس، حسب حالة
+     العرض في اليوم المعروض. المرفوض والمؤجل ليهم سطور لوحدهم
+     ومبيدخلوش في الفلوس اللي معاك. */
+  function dayParcelMoney(list, dayISO) {
+    var out = { total: 0, delivered: 0, rejected: 0, rescheduled: 0, pending: 0, deliveredCount: 0, rejectedCount: 0, rescheduledCount: 0, pendingCount: 0 };
+    (list || []).forEach(function (p) {
+      var amt = totalOf(p);
+      var st = parcelDisplayStatus(p, dayISO);
+      out.total += amt;
+      if (st === 'delivered') { out.delivered += amt; out.deliveredCount++; }
+      else if (st === 'rejected') { out.rejected += amt; out.rejectedCount++; }
+      else if (st === 'rescheduled') { out.rescheduled += amt; out.rescheduledCount++; }
+      else { out.pending += amt; out.pendingCount++; }
+    });
+    return out;
+  }
+  /* جمع "شحنة" (بند 7 — بيتستخدم في المرفوضات وأي عدّاد شحنات) */
+  function pluralShipments(n) {
+    n = Number(n) || 0;
+    if (n === 1) return 'شحنة';
+    if (n === 2) return 'شحنتين';
+    if (n >= 3 && n <= 10) return 'شحنات';
+    return 'شحنة';
+  }
+  /* ---------- جولة 15 — بند 9: التليفون المصري ----------
+     أرقام بس، 11 رقم بيبدأ بـ 01 (بعد تطبيع الأرقام العربية و+20). */
+  function isValidEgyptPhone(raw) {
+    var p = normalizePhone(raw || '');
+    if (p.indexOf('+20') === 0) p = '0' + p.slice(3);
+    return /^01[0-9]{9}$/.test(p);
+  }
+  /* ---------- جولة 15 — بند 4: عداد المزامنة بيعدّ بيانات المستخدم بس ----------
+     سجلات النظام مبتتعدّش: أدمن تلقائي (main_admin)، نصوص الواجهة
+     (app_settings)، وأي سجل وهمي (is_demo). العدد نفسه بيتزامن عادي —
+     اللي اتغيّر العرض بس، مش الرفع. */
+  function isRealOutboxItem(it) {
+    if (!it || !it.record) return true;
+    var r = it.record;
+    if (r.is_demo) return false;
+    if (it.table === 'app_settings') return false;
+    if (it.table === 'users' && r.role === 'main_admin') return false;
+    return true;
+  }
+  function realOutboxCount(items) { return (items || []).filter(isRealOutboxItem).length; }
+  /* ---------- جولة 15 — بند 6: تراجع 10 ثواني بعد التسليم ----------
+     بعد "تم التسليم" من شحناتي/المعلّق/التفاصيل، زرار التراجع بيظهر
+     في صف الشحنة المقفول لمدة 10 ثواني، وبعدها بيختفي لوحده. */
+  var lastDeliveredUndo = { id: null, until: 0 };
+  function armDeliveredUndo(parcelId) {
+    lastDeliveredUndo = { id: parcelId, until: Date.now() + 10000 };
+    setTimeout(function () {
+      if (lastDeliveredUndo.id === parcelId) {
+        lastDeliveredUndo = { id: null, until: 0 };
+        if (currentScreen === 'my-parcels') renderMyParcels();
+      }
+    }, 10500);
+  }
+  function undoVisibleFor(parcelId) { return lastDeliveredUndo.id === parcelId && Date.now() < lastDeliveredUndo.until; }
   /* اسم القرية للعرض: "غير ذلك" بتعرض الاسم المكتوب يدوي */
   function villageLabel(p) {
     if (!p) return '';
@@ -805,6 +873,11 @@
       if (msg) { msg.textContent = 'كمّل الاسم ورقم التليفون والعنوان الأول.'; msg.className = 'form-msg err'; }
       return;
     }
+    // جولة 15 — بند 9: التليفون أرقام بس، 11 رقم بيبدأ بـ 01
+    if (!isValidEgyptPhone(phone)) {
+      if (msg) { msg.textContent = 'رقم التليفون لازم ١١ رقم'; msg.className = 'form-msg err'; }
+      return;
+    }
     var extras = [];
     $$('#ce-extra-addresses [data-ce-extra]').forEach(function (inp) {
       var v = inp.value.trim();
@@ -1065,7 +1138,7 @@
     if (!groups.length) return '<p class="muted">مفيش مرفوضات في الفترة دي. 🎉</p>';
     return groups.map(function (g) {
       return '<div class="card" style="margin-bottom:10px"><div class="title">👤 ' + esc(g.name) + ' • 📞 ' + esc(g.phone) + '</div>' +
-        '<div class="kv"><span>عدد الشحنات المرفوضة</span><b>' + fmtInt(g.list.length) + ' شحنة</b></div>' +
+        '<div class="kv"><span>عدد الشحنات المرفوضة</span><b>' + fmtInt(g.list.length) + ' ' + pluralShipments(g.list.length) + '</b></div>' +
         '<div class="kv"><span>إجمالي المبلغ</span><b>' + fmt(sumFn(g.list)) + ' جنيه</b></div>' +
         '<div style="overflow-x:auto"><table class="report report-table"><thead><tr><th>رقم الشحنة</th><th>السبب</th><th>التاريخ</th><th>حالة القضية</th><th class="num">المبلغ</th></tr></thead><tbody>' +
         g.list.map(function (p) {
@@ -1077,7 +1150,7 @@
     var groups = groupRejectedByClient(rejected);
     if (!groups.length) return 'مفيش مرفوضات.';
     return groups.map(function (g) {
-      return g.name + ' (' + g.phone + ') — ' + g.list.length + ' شحنة: ' + g.list.map(function (p) {
+      return g.name + ' (' + g.phone + ') — ' + g.list.length + ' ' + pluralShipments(g.list.length) + ': ' + g.list.map(function (p) {
         return (p.awb || '—') + ' — ' + rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom) + ' — ' + rejectionOutcomeLabel(p);
       }).join('؛ ');
     }).join('\n');
@@ -1454,7 +1527,8 @@
         // المزامنة: سجلات مستنية + آخر خطأ — بس لو السحابة متوصلة أصلًا
         // (في الوضع المحلي من غير Supabase الـ outbox بيستنى على طول،
         // فالإشعار هنا كان هيزنّ على الفاضي).
-        if (supabaseConfigured() && outbox.length) list.push({ key: 'sync:pending', icon: '☁️', title: 'سجلات بانتظار المزامنة', body: outbox.length + ' سجل لسه متزامنش — هيترفع لوحده لما النت يشتغل.', time: new Date().toISOString(), target: 'settings', sort: new Date().toISOString() });
+        var realPendingSync = realOutboxCount(outbox);
+        if (supabaseConfigured() && realPendingSync) list.push({ key: 'sync:pending', icon: '☁️', title: 'سجلات بانتظار المزامنة', body: realPendingSync + ' سجل لسه متزامنش — هيترفع لوحده لما النت يشتغل.', time: new Date().toISOString(), target: 'settings', sort: new Date().toISOString() });
         if (lastSyncError) list.push({ key: 'sync:error', icon: '⚠️', title: 'المزامنة فشلت', body: String(lastSyncError).slice(0, 120), time: new Date().toISOString(), target: 'settings', sort: new Date().toISOString() });
         list.sort(function (a, b) { return String(b.sort || '').localeCompare(String(a.sort || '')); });
         return list;
@@ -1754,6 +1828,9 @@
   var selectedAssign = {};
 
   function showScreen(name) {
+    // جولة 15 — بند 1: الرجوع لشاشة التسجيل من برّه بيرجّع الفورم —
+    // شاشة التأكيد بتظهر بس بعد تسجيل ناجح في نفس الزيارة.
+    if (name === 'register' && currentScreen !== 'register') resetRegisterView();
     // الأدمن مشرف بس: شاشات التوصيل والمركبة والتكاليف مش بتاعته.
     // بس "تسجيل طرد جديد" مسموحة له — هو اللي بيستلم الشحنات من الشركة
     // ويسجّلها بنفسه وبعدين يوزّعها على المناديب (دي شغلته مش توصيل).
@@ -1889,20 +1966,21 @@
       });
     });
   }
-  /* الشارة: offline لو مش متوصل على السحابة (Supabase مش متوصل)
-     أو النت فاصل — online لو متوصل وبيرفع أول بأول. العدد بيظهر
-     بس لما Supabase متوصل فعلًا (من غير عدد وهمي لما مش متوصل). */
+  /* الشارة (جولة 15 — بند 4): offline لو مش متوصل على السحابة
+     أو النت فاصل — غير كده حالة مش رقم خام: "🟢 كله متزامن" أو
+     "🟡 N حاجات مستنية نت"، والعدد بيعدّ بيانات المستخدم الحقيقية
+     بس (realOutboxCount — من غير سجلات نظام/بذرة/أدمن تلقائي). */
   function updateSyncBadge() {
     var badge = $('#sync-status');
     if (!badge) return Promise.resolve();
     return dbGetAll('outbox').then(function (items) {
-      var pending = items.length;
+      var pending = realOutboxCount(items);
       var configured = supabaseConfigured();
       if (!configured || !navigator.onLine) {
         badge.textContent = 'offline';
         badge.dataset.state = 'offline';
       } else {
-        badge.textContent = pending ? ('online • ' + fmtInt(pending) + ' بانتظار المزامنة') : 'online ✓';
+        badge.textContent = pending ? ('🟡 ' + fmtInt(pending) + ' حاجات مستنية نت') : '🟢 كله متزامن';
         badge.dataset.state = pending ? 'syncing' : 'online';
       }
       var note = $('#offline-note');
@@ -2278,6 +2356,16 @@
       });
     }).catch(function () { pullInFlight = false; return false; });
   }
+  /* ---------- جولة 15 — بند 2: الأدمن يشوف التسجيل الجديد بسرعة ----------
+     شاشة المستخدمين/الأدمن بتسحب من السيرفر لما تتفتح (بحد أقصى مرة
+     كل 30 ثانية — عشان السحب نفسه بيعيد الرسم وميدخلش في حلقة). */
+  var lastUsersPullAt = 0;
+  function maybePullOnUsersScreen() {
+    var now = Date.now();
+    if (now - lastUsersPullAt < 30000) return;
+    lastUsersPullAt = now;
+    pullFromSupabase({ manual: true });
+  }
   // الرفع الأول وبعدين السحب — عشان تعديلاتك ومسحك المحلي يوصل
   // السيرفر الأول، والسحب ميجيش يرجّع حاجة اتمسحت.
   function syncPushThenPull(opts) {
@@ -2368,9 +2456,10 @@
     return false;
   }
   function showInstallBanner() {
+    // جولة 15 — بند 8: مفيش بانر تنزيل — زرار تثبيت واحد صغير في الهيدر
+    // (#install-btn) بيظهر بس لما المتصفح يعرض نافذة التثبيت، وبيختفي بعد ما يتثبت.
     if (isAppInstalled()) return;
-    try { if (localStorage.getItem(INSTALL_DISMISS_KEY) === '1') return; } catch (e) {}
-    var b = $('#install-banner'); if (b) b.hidden = false;
+    var b = $('#install-btn'); if (b && deferredPrompt) b.hidden = false;
   }
   function hideInstallBanner(dismissed) {
     var b = $('#install-banner'); if (b) b.hidden = true;
@@ -2381,7 +2470,7 @@
     var b = $('#install-btn'); if (b) b.hidden = false;
     showInstallBanner();
   });
-  window.addEventListener('appinstalled', function () { deferredPrompt = null; hideInstallBanner(true); });
+  window.addEventListener('appinstalled', function () { deferredPrompt = null; var ib = $('#install-btn'); if (ib) ib.hidden = true; hideInstallBanner(true); });
   document.addEventListener('click', function (e) {
     if (e.target && e.target.id === 'install-btn' && deferredPrompt) {
       deferredPrompt.prompt();
@@ -2398,9 +2487,8 @@
     }
     if (e.target && e.target.id === 'install-banner-close') hideInstallBanner(true);
   });
-  // لو حدث التثبيت مجاش (سفاري مثلًا): ورّي البانر بعد ثانية ونص
-  // من الفتح — عشان أي حد يفتح اللينك يشوف "تنزيل تطبيق" فوق.
-  setTimeout(function () { if (!deferredPrompt) showInstallBanner(); }, 1500);
+  // جولة 15 — بند 8: مفيش بانر تلقائي بعد ثانية ونص — زرار التثبيت
+  // الصغير في الهيدر بس، وبيظهر لما beforeinstallprompt ييجي.
   // (تسجيل الـ Service Worker وفحص التحديثات فوق في بلوك المزامنة)
 
   /* ============================================================
@@ -2416,18 +2504,20 @@
     });
   }
 
-  /* ---------- حساب الأدمن الوحيد — بيتعمل مرة واحدة بس ----------
-     أول ما التطبيق يفتح وأول مرة ومفيش حسابات خالص، حساب الأدمن
-     (إسلام / islam) بيتعمل لوحده من غير أي خطوة من المستخدم —
-     اللي واقف عليه بس إنه يدخل ويغيّر كلمة السر من الإعدادات.
+  /* ---------- حساب الأدمن الوحيد — من السيرفر بس (جولة 15 — بند 3) ----------
+     مفيش إنشاء تلقائي لأدمن محلي على متصفح جديد — الأدمن (ESLAM)
+     بيتعمل مرة واحدة من السيرفر، والدخول من متصفح جديد بينزّله
+     من هناك (fetchRemoteUsers في doLogin). اللي هنا بس: ترحيل
+     أدمن قديم (islam/islam) لـ ESLAM، وتوحيد المكررين.
      الأدمن مشرف بس: ما بيلفش بموتوسيكل ولا عربية ولا بيوصّل. */
   function ensureMainAdmin() {
     return dbGetAll('users').then(function (users) {
-      if (!users.length) {
-        return createUserRecord({ name: 'ESLAM', username: 'ESLAM', password: '2287', role: 'main_admin', vehicle: null, active: true }).then(function () {
-          return dbGetAll('users');
-        });
-      }
+      // جولة 15 — بند 3: متعملش أدمن محلي تلقائي على متصفح جديد —
+      // الأدمن بيتعمل مرة واحدة من السيرفر بس. متصفح جديد فاضي بيفضل
+      // فاضي، والدخول باسم الأدمن بينزّله من السيرفر. الأدمن المحلي
+      // القديم اللي موجود فعلاً (على موبايل إسلام) بيفضل زي ما هو —
+      // الترحيل والتوحيد تحت بيحافظوا عليه، ومبيتحطش في طابور الرفع.
+      if (!users.length) return users;
       // ترحيل: نسخة قديمة عملت الأدمن islam/islam — حوّله لـ ESLAM/2287
       // (ومتسيبش حساب أدمن تاني وراه، وislam/islam ميدخلش تاني).
       var old = null, clash = null;
@@ -2542,6 +2632,7 @@
             if (me) { return flipRescheduledDue().then(function () { showScreen('home'); updateSyncBadge(); checkEndOfDayReminder(); syncPushThenPull({}); }); }
             // مش مسجّل دخول: الصفحة الرئيسية (الاسم + رسمة + زرارين بس)
             showScreen('landing'); updateSyncBadge();
+            syncOutbox({ silent: true }); // جولة 15 — بند 2: ارفع أي تسجيل معلّق حتى من غير دخول
           });
         });
       });
@@ -2595,6 +2686,7 @@
         // قبل ما الرفع اللي بعد الدخول يقراها (وإلا كان هيستنى دورة المزامنة الجاية).
         return recordLoginEvent(username, u.id, true, 'ok').then(function () {
           setSessionId(u.id); currentUser = u;
+          var lp = $('#login-password'); if (lp) lp.value = ''; // جولة 15 — بند 12: امسح كلمة السر من الصفحة بعد الدخول الناجح
           msgEl.textContent = ''; showScreen('home');
           syncPushThenPull({}); // دخول — ارفع اللي معلّق وبعدين نزّل شغلك من السيرفر
           return true;
@@ -2680,34 +2772,44 @@
       var users = all[0], parcels = all[1], events = all[2];
       var mine = visibleParcels(currentUser, users, parcels);
       var list = mine.filter(function (p) { return parcelDayMatches(p, dashDate); });
-      var delivered = list.filter(function (p) { return p.status === 'delivered'; });
-      var rejected = list.filter(function (p) { return isRejectedParcel(p); });
+      // جولة 15 — بند 5 + 13: كل الأرقام من حالة العرض في اليوم ده،
+      // والمفروض تستلم = المسلّم فقط (dayParcelMoney — دالة واحدة مشتركة).
+      var dm = dayParcelMoney(list, dashDate);
+      var delivered = list.filter(function (p) { return parcelDisplayStatus(p, dashDate) === 'delivered'; });
+      var rejected = list.filter(function (p) { return parcelDisplayStatus(p, dashDate) === 'rejected'; });
       var rescheduled = list.filter(function (p) { return parcelDisplayStatus(p, dashDate) === 'rescheduled'; });
       var pending = list.filter(function (p) { return parcelDisplayStatus(p, dashDate) === 'pending' || p.status === 'assigned'; });
       var returnedBack = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
-      // المفروض تستلم: إجمالي مبالغ شحنات اليوم (من غير المرتجع للشركة والمؤجلة —
-      // المؤجلة مش هتتلم النهاردة، هتتلم في يومها)
-      var toCollect = 0;
-      list.forEach(function (p) { if (rejectionOutcomeOf(p) !== 'returned' && parcelDisplayStatus(p, dashDate) !== 'rescheduled') toCollect += totalOf(p); });
+      var toCollect = dm.delivered;
       // اتحصّل فعلًا: من أحداث التسليم في اليوم ده
       var collected = 0;
       events.forEach(function (e) {
         if (e.status === 'delivered' && (e.event_at || '').slice(0, 10) === dashDate &&
             mine.some(function (p) { return p.id === e.parcel_id; })) collected += num(e.cod_collected);
       });
+      // جولة 15 — بند 13: عداد اليوم بالتاريخ فوق الكروت — العدد الكلي
+      // مينزلش مع التسليم/الرفض (كل اللي محجوز على اليوم ده).
+      var counter = $('#dash-day-counter');
+      if (counter) {
+        var cparts = [fmtInt(dm.deliveredCount) + ' اتسلموا', fmtInt(dm.rejectedCount) + ' اترفض', fmtInt(dm.rescheduledCount) + ' اتأجل'];
+        if (dm.pendingCount) cparts.push(fmtInt(dm.pendingCount) + ' معلق');
+        var cdate = new Date(dashDate + 'T00:00:00');
+        var cdateStr = isNaN(cdate.getTime()) ? dashDate : cdate.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' });
+        counter.innerHTML = '<div class="day-counter"><b>النهاردة ' + esc(cdateStr) + ': ' + fmtInt(list.length) + ' ' + pluralShipments(list.length) + '</b><div class="muted">' + cparts.join(' · ') + '</div></div>';
+      }
       var stats = $('#dash-stats');
       if (stats) stats.innerHTML =
-        '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة مسجلة</div></div>' +
-        '<div class="stat green"><div class="num">' + fmtInt(delivered.length) + '</div><div class="lbl">مسلمة ✓</div></div>' +
-        '<div class="stat amber"><div class="num">' + fmtInt(pending.length) + '</div><div class="lbl">معلقة ⏳</div></div>' +
-        '<div class="stat red"><div class="num">' + fmtInt(rejected.length) + '</div><div class="lbl">مرفوضة ✗</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(rescheduled.length) + '</div><div class="lbl">مؤجلة</div></div>' +
-        '<div class="stat"><div class="num">' + fmtInt(toCollect) + '</div><div class="lbl">جنيه — المفروض تستلم</div></div>';
+        '<div class="stat green"><div class="num">' + fmtInt(dm.deliveredCount) + '</div><div class="lbl">اتسلم ✓</div></div>' +
+        '<div class="stat red"><div class="num">' + fmtInt(dm.rejectedCount) + '</div><div class="lbl">مرفوض ✗</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(dm.rescheduledCount) + '</div><div class="lbl">مؤجل</div></div>' +
+        '<div class="stat"><div class="num">' + fmtInt(toCollect) + '</div><div class="lbl">جنيه — الفلوس اللي معاك</div></div>';
       var money = $('#dash-money');
       if (money) money.innerHTML =
-        '<div class="kv"><span>المفروض تستلم النهاردة</span><b>' + fmt(toCollect) + ' جنيه</b></div>' +
+        '<div class="kv"><span>المفروض تستلم النهاردة (المسلّم فقط)</span><b>' + fmt(toCollect) + ' جنيه</b></div>' +
+        '<div class="kv"><span>مرفوض (مش داخل في الفلوس اللي معاك)</span><b>' + fmt(dm.rejected) + ' جنيه</b></div>' +
+        '<div class="kv"><span>مؤجل (مش داخل في الفلوس اللي معاك)</span><b>' + fmt(dm.rescheduled) + ' جنيه</b></div>' +
         '<div class="kv"><span>اتحصّل فعلًا من العملاء</span><b>' + fmt(collected) + ' جنيه</b></div>' +
-        '<div class="kv"><span>مرفوضة</span><b>' + fmtInt(rejected.length) + ' شحنة (مرتجع للشركة: ' + fmtInt(returnedBack.length) + ')</b></div>' +
+        '<div class="kv"><span>مرفوضة</span><b>' + fmtInt(rejected.length) + ' ' + pluralShipments(rejected.length) + ' (مرتجع للشركة: ' + fmtInt(returnedBack.length) + ')</b></div>' +
         (pending.length
           ? '<p class="note">لسه معلّق <b>' + pending.length + ' شحنة</b> — افتح «شحناتي» وعلّم عليها.</p>'
           : (list.length ? '<p class="note ok">✅ كل شحنات اليوم ده مخلصة.</p>' : '<p class="muted">مفيش شحنات في التاريخ ده.</p>'));
@@ -2826,11 +2928,11 @@
         var dd = String(a.district || '').localeCompare(String(b.district || ''), 'ar');
         return dd !== 0 ? dd : String(a.created_at).localeCompare(String(b.created_at));
       });
-      var delivered = list.filter(function (p) { return p.status === 'delivered'; }).length;
-      var rejected = list.filter(function (p) { return isRejectedParcel(p); }).length;
+      var delivered = list.filter(function (p) { return parcelDisplayStatus(p, shipmentsDate) === 'delivered'; }).length;
+      var rejected = list.filter(function (p) { return parcelDisplayStatus(p, shipmentsDate) === 'rejected'; }).length;
       var rescheduled = list.filter(function (p) { return parcelDisplayStatus(p, shipmentsDate) === 'rescheduled'; }).length;
       var remaining = list.filter(function (p) { return parcelDisplayStatus(p, shipmentsDate) === 'pending' || p.status === 'assigned'; }).length;
-      var codToCollect = 0; list.forEach(function (p) { if (p.status !== 'delivered' && rejectionOutcomeOf(p) !== 'returned') codToCollect += totalOf(p); });
+      var codToCollect = dayParcelMoney(list, shipmentsDate).delivered; // جولة 15 — بند 5: المسلّم فقط
       $('#ship-summary').innerHTML =
         '<div class="stat"><div class="num">' + fmtInt(list.length) + '</div><div class="lbl">شحنة في اليوم ده</div></div>' +
         '<div class="stat green"><div class="num">' + fmtInt(delivered) + '</div><div class="lbl">اتسلم ✓</div></div>' +
@@ -3029,7 +3131,7 @@
       if (status === 'rescheduled') { p.rescheduled_from = parcelDay(p); p.delivery_date = addDaysISO(parcelDay(p), 1); }
       p.updated_at = new Date().toISOString();
       return saveRecord('parcels', p).then(function () { return saveRecord('events', ev); });
-    }).then(function () { renderPending(); renderDashboard(); renderMyParcels(); });
+    }).then(function () { if (status === 'delivered') armDeliveredUndo(parcelId); renderPending(); renderDashboard(); renderMyParcels(); });
   }
   // رفض سريع من شاشة المعلّق — السبب إجباري (من الـ 5 أسباب + غير ذلك)
   function quickReject(parcelId, reasonKey, reasonCustom) {
@@ -3106,6 +3208,7 @@
   /* تراجع عن حالة اتعملت بالغلط (مثلاً "تم التسليم" بالغلط):
      الشحنة بترجع معلقة زي ما كانت، والعدادات والفلوس بترجع معاها. */
   function revertParcelStatus(parcelId) {
+    if (lastDeliveredUndo.id === parcelId) lastDeliveredUndo = { id: null, until: 0 };
     dbGet('parcels', parcelId).then(function (p) {
       if (!p) return;
       var ev = {
@@ -3141,14 +3244,13 @@
     var badge = viewedDate ? myParcelStatusBadge(p, viewedDate) : parcelStatusBadge(p);
     // جولة 12 — بند 74: المؤجلة يبان عليها يوم التأجيل الأصلي
     // (مؤجل من …) لما يومها ييجي، و"اتأجلت لـ …" قبل يومها.
+    // جولة 15 — بند 13: سطر التأجيل من rescheduled_from مش من الحالة
+    // المخزنة بس — عشان يفضل باين بعد ما تتقلب لمعلقة لما يومها ييجي.
     var reschedLine = '';
-    if (p.status === 'rescheduled') {
-      if (viewedDate && parcelDisplayStatus(p, viewedDate) === 'pending') {
-        var rf = rescheduledFromOf(p, events);
-        if (rf) reschedLine = '<div class="meta">(مؤجل من <b>' + fmtDateDMY(rf) + '</b>)</div>';
-      } else {
-        reschedLine = '<div class="meta">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
-      }
+    var rf0 = rescheduledFromOf(p, events);
+    if (viewedDate && rf0) {
+      if (parcelDisplayStatus(p, viewedDate) === 'pending') reschedLine = '<div class="meta">(مؤجل من <b>' + fmtDateDMY(rf0) + '</b>)</div>';
+      else if (parcelDisplayStatus(p, viewedDate) === 'rescheduled') reschedLine = '<div class="meta">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
     }
     return '<li data-parcel-id="' + p.id + '" style="cursor:pointer">' +
       '<div class="title">' + esc(p.recipient_name) + ' ' + badge + '</div>' +
@@ -3321,6 +3423,7 @@
         }
         p.updated_at = new Date().toISOString();
         return saveRecord('parcels', p).then(function () {
+          if (status === 'delivered') armDeliveredUndo(currentParcelId); // جولة 15 — بند 6: تراجع 10 ثواني من شحناتي
           var label = status === 'rejected' ? 'مرفوضة' : (STATUS_LABEL[status] || status);
           msg.textContent = '✅ اتسجل: ' + label + (status === 'rejected' ? ' — هتلاقيها في «الحاجات المعلّقة»' : status === 'rescheduled' ? ' — اتنقلت لـ ' + fmtDateDMY(reschedDate) : '');
           msg.className = 'form-msg ok';
@@ -3436,6 +3539,7 @@
      اللي اتعملت من برّه بتظهر للأدمن مستنية التفعيل. */
   function renderUsers() {
     if (!currentUser) return;
+    maybePullOnUsersScreen();
     dbGetAll('users').then(function (users) {
       var ids = visibleUserIds(currentUser, users);
       var visible = users.filter(function (u) { return ids.indexOf(u.id) !== -1; });
@@ -3905,9 +4009,9 @@
       var users = all[0], parcels = visibleParcels(currentUser, users, all[1]), events = all[2];
       var dayList = parcels.filter(function (p) { return parcelDayMatches(p, myParcelsDate); });
       function sum(arr) { var t = 0; arr.forEach(function (p) { t += totalOf(p); }); return t; }
-      var delivered = dayList.filter(function (p) { return p.status === 'delivered'; });
+      var delivered = dayList.filter(function (p) { return parcelDisplayStatus(p, myParcelsDate) === 'delivered'; });
       var pending = dayList.filter(function (p) { return parcelDisplayStatus(p, myParcelsDate) === 'pending' || p.status === 'assigned'; });
-      var rejected = dayList.filter(function (p) { return isRejectedParcel(p); });
+      var rejected = dayList.filter(function (p) { return parcelDisplayStatus(p, myParcelsDate) === 'rejected'; });
       var rescheduled = dayList.filter(function (p) { return parcelDisplayStatus(p, myParcelsDate) === 'rescheduled'; });
       var returnedBack = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
       var totalLbl = myParcelsDate === todayISO() ? 'إجمالي شحنات اليوم' : 'إجمالي شحنات ' + fmtDateDMY(myParcelsDate);
@@ -3923,9 +4027,9 @@
       // القايمة شحنات اليوم المختار بس (تاريخ التسليم أو يوم التأجيل) —
       // المسلّمة من يوم تاني متظهرش هنا (تتشاف من التقرير أو بتاريخ يومها).
       var list = parcels.filter(function (p) { return parcelDayMatches(p, myParcelsDate); }).filter(function (p) {
-        if (myParcelsFilter === 'delivered') return p.status === 'delivered';
+        if (myParcelsFilter === 'delivered') return parcelDisplayStatus(p, myParcelsDate) === 'delivered';
         if (myParcelsFilter === 'pending') return parcelDisplayStatus(p, myParcelsDate) === 'pending' || p.status === 'assigned';
-        if (myParcelsFilter === 'rejected') return isRejectedParcel(p);
+        if (myParcelsFilter === 'rejected') return parcelDisplayStatus(p, myParcelsDate) === 'rejected';
         if (myParcelsFilter === 'rescheduled') return parcelDisplayStatus(p, myParcelsDate) === 'rescheduled';
         return true;
       }).filter(function (p) { return myParcelsMatches(p, myParcelsSearch); });
@@ -3945,25 +4049,31 @@
         // بالاختيارات في يومها الجديد (وهي معلقة هناك).
         var isCollapsed = dispStatus === 'delivered' || dispStatus === 'rejected' || dispStatus === 'rescheduled';
         var st = myParcelsAction[p.id] || {};
-        var reschedFrom = p.status === 'rescheduled' ? rescheduledFromOf(p, events) : '';
+        var reschedFrom = rescheduledFromOf(p, events);
         if (isCollapsed) {
           var doneHead = '<li class="parcel-row parcel-row-done" data-parcel-id="' + p.id + '">' +
             '<div class="pr-line1"><span class="pr-num">#' + n + '</span><span class="pr-name">' + esc(p.recipient_name) + '</span><span class="pr-phone">📞 ' + esc(p.recipient_phone || '—') + '</span>' + myParcelStatusBadge(p, myParcelsDate) +
-            '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button></div>';
+            '<button type="button" class="btn btn-secondary btn-sm" data-my-edit="' + p.id + '">✏️ تعديل</button></div>' +
+            // جولة 15 — بند 6: الكارت المقفول يرجّع المبلغ والعنوان ورقم الشحنة بخط صغير
+            '<div class="pr-line2">💰 ' + fmtInt(totalOf(p)) + ' جنيه • 📍 ' + esc(p.address || '') + (p.awb ? ' • #' + esc(p.awb) : '') + '</div>';
+          if (dispStatus === 'delivered' && undoVisibleFor(p.id)) {
+            doneHead += '<div style="margin-top:8px"><button type="button" class="btn btn-secondary" data-my-revert="' + p.id + '">↩️ تراجع عن التسليم</button></div>';
+          }
           if (isRejectedParcel(p)) {
             doneHead += '<div class="pr-line3">سبب الرفض: <b>' + esc(rejectionLabel(p.rejection_reason || p.failure_reason, p.rejection_custom)) + '</b>' + (isRejectionClosed(p) ? ' • حالة القضية: <b>' + esc(rejectionOutcomeLabel(p)) + '</b>' : '') + '</div>';
           }
-          if (p.status === 'rescheduled') {
-            doneHead += '<div class="pr-line3">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b></div>';
+          if (dispStatus === 'rescheduled') {
+            doneHead += '<div class="pr-line3">اتأجلت لـ <b>' + fmtDateDMY(parcelDay(p)) + '</b>' + (reschedFrom ? ' (مؤجل من <b>' + fmtDateDMY(reschedFrom) + '</b>)' : '') + '</div>';
           }
           return doneHead + '</li>';
         }
         var head = '<li class="parcel-row" data-parcel-id="' + p.id + '">' +
           '<div class="pr-line1"><span class="pr-num">#' + n + '</span><span class="pr-name">' + esc(p.recipient_name) + '</span>' + myParcelStatusBadge(p, myParcelsDate) + '<span class="pr-amt">' + fmtInt(totalOf(p)) + ' جنيه</span></div>' +
           '<div class="pr-line2">📞 ' + esc(p.recipient_phone || '—') + (p.awb ? ' • #' + esc(p.awb) : '') + ' • ' + esc(villageLabel(p)) + ' — ' + esc(p.district || '') + '</div>';
-        // جولة 12 — بند 74: المؤجلة اللي يومها جه بتبان معلقة،
-        // ومكتوب عليها بين قوسين (مؤجل من يوم التأجيل).
-        if (p.status === 'rescheduled' && reschedFrom) {
+        // جولة 12 — بند 74 + جولة 15 — بند 13: المؤجلة اللي يومها جه
+        // بتبان معلقة، ومكتوب عليها بين قوسين (مؤجل من يوم التأجيل) —
+        // من rescheduled_from مش من الحالة المخزنة (بتتقلب معلقة عند يومها).
+        if (reschedFrom && dispStatus === 'pending') {
           head += '<div class="pr-line3">(مؤجل من <b>' + fmtDateDMY(reschedFrom) + '</b>)</div>';
         }
         var box = '';
@@ -4049,12 +4159,12 @@
         '</div>' +
         '<h3>حسب سبب الرفض</h3>' +
         (Object.keys(byReason).length ? Object.keys(byReason).map(function (k) {
-          return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' شحنة</b></div>';
+          return '<div class="kv"><span>' + esc(rejectionLabel(k, '')) + '</span><b>' + byReason[k] + ' ' + pluralShipments(byReason[k]) + '</b></div>';
         }).join('') : '<p class="muted">مفيش مرفوضات.</p>') +
         '<h3>حسب نتيجة القفل</h3>' +
-        '<div class="kv"><span>مرتجع للشركة</span><b>' + fmtInt(closedReturned.length) + ' شحنة</b></div>' +
-        '<div class="kv"><span>غير ذلك</span><b>' + fmtInt(closedOther.length) + ' شحنة</b></div>' +
-        '<div class="kv"><span>مفتوحة</span><b>' + fmtInt(openList.length) + ' شحنة</b></div>';
+        '<div class="kv"><span>مرتجع للشركة</span><b>' + fmtInt(closedReturned.length) + ' ' + pluralShipments(closedReturned.length) + '</b></div>' +
+        '<div class="kv"><span>غير ذلك</span><b>' + fmtInt(closedOther.length) + ' ' + pluralShipments(closedOther.length) + '</b></div>' +
+        '<div class="kv"><span>مفتوحة</span><b>' + fmtInt(openList.length) + ' ' + pluralShipments(openList.length) + '</b></div>';
       // الفلاتر: الكل / مفتوحة / مقفولة
       $$('#rejected-filter [data-rejected-filter]').forEach(function (c) { c.setAttribute('aria-pressed', String(c.dataset.rejectedFilter === rejectedFilter)); });
       var shown = list.filter(function (p) {
@@ -4063,7 +4173,12 @@
         return true;
       });
       var countEl = $('#rejected-count');
-      if (countEl) countEl.textContent = 'عندك ' + fmtInt(shown.length) + ' شحنة مرفوضة' + (rejectedFilter === 'open' ? ' مفتوحة' : rejectedFilter === 'closed' ? ' مقفولة' : '') + ' — دوس على الشحنة واقفل قضيتها.';
+      if (countEl) {
+        // جولة 15 — بند 7: لما مفيش قضية مفتوحة الرسالة القديمة مبتفضلش —
+        // بتتغير لـ "كل القضايا مقفولة ✅"، والجمع بيتصلّح (شحنة/شحنتين/شحنات).
+        if (!openList.length) countEl.textContent = 'كل القضايا مقفولة ✅' + (list.length ? ' — ' + fmtInt(list.length) + ' ' + pluralShipments(list.length) + ' مرفوضة مقفولة.' : '');
+        else countEl.textContent = 'عندك ' + fmtInt(openList.length) + ' ' + pluralShipments(openList.length) + ' مرفوضة مفتوحة — دوس على الشحنة واقفل قضيتها.';
+      }
       var ul = $('#rejected-list');
       ul.innerHTML = shown.map(function (p) {
         var st = rejectedClose[p.id] || {};
@@ -4132,9 +4247,9 @@
       var mine = visibleParcels(currentUser, users, parcels);
       var list = mine.filter(function (p) { return parcelDayMatches(p, accountDate); });
       function sum(arr) { var s = 0; arr.forEach(function (p) { s += totalOf(p); }); return s; }
-      var delivered = list.filter(function (p) { return p.status === 'delivered'; });
+      var delivered = list.filter(function (p) { return parcelDisplayStatus(p, accountDate) === 'delivered'; });
       var rescheduled = list.filter(function (p) { return parcelDisplayStatus(p, accountDate) === 'rescheduled'; });
-      var rejected = list.filter(function (p) { return isRejectedParcel(p); });
+      var rejected = list.filter(function (p) { return parcelDisplayStatus(p, accountDate) === 'rejected'; });
       var pending = list.filter(function (p) { return parcelDisplayStatus(p, accountDate) === 'pending' || p.status === 'assigned'; });
       var returnedBack = rejected.filter(function (p) { return rejectionOutcomeOf(p) === 'returned'; });
       var collected = 0;
@@ -4148,7 +4263,7 @@
       out.innerHTML =
         '<div class="report-section"><h3>📦 إجمالي اليوم</h3>' +
         '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(list.length) + ' شحنة</b></div>' +
-        '<div class="kv"><span>إجمالي المبالغ</span><b>' + fmt(sum(list)) + ' جنيه</b></div></div>' +
+        '<div class="kv"><span>إجمالي المبالغ — قيمة كل الشحنات (مش فلوس معاك)</span><b>' + fmt(sum(list)) + ' جنيه</b></div></div>' +
         '<div class="report-section"><h3>✅ تم التسليم</h3>' +
         '<div class="kv"><span>عدد الشحنات</span><b>' + fmtInt(delivered.length) + ' شحنة</b></div>' +
         '<div class="kv"><span>المبلغ</span><b>' + fmt(receivedTotal) + ' جنيه</b></div></div>' +
@@ -4279,6 +4394,7 @@
      للأدمن (visibleUserIds = الكل). */
   function renderAdmin() {
     if (!currentUser || !isAdmin(currentUser)) return;
+    maybePullOnUsersScreen();
     Promise.all([dbGetAll('users'), dbGetAll('parcels'), dbGetAll('events')]).then(function (all) {
       var users = all[0], parcels = all[1];
       var ids = visibleUserIds(currentUser, users);
@@ -4572,9 +4688,8 @@
         var visible = visibleParcels(currentUser, users, parcels);
         var missing = visible.filter(function (p) { return (parcelDisplayStatus(p, dateISO) === 'pending' || p.status === 'assigned') && parcelDay(p) <= dateISO; });
         var received = visible.filter(function (p) { return parcelDay(p) === dateISO; });
-        // المفروض تستلم اليوم: إجمالي تحصيل شحنات اليوم (من غير المرتجع للشركة)
-        var toCollectDay = 0;
-        received.forEach(function (p) { if (rejectionOutcomeOf(p) !== 'returned') toCollectDay += totalOf(p); });
+        // جولة 15 — بند 5: المفروض تستلم = المسلّم فقط (دالة واحدة مشتركة)
+        var toCollectDay = dayParcelMoney(received, dateISO).delivered;
         var label = niceDate(dateISO);
         var html = '<div class="card"><h3>تقرير يومي — ' + label + '</h3>' +
           '<div class="stat-grid">' +
@@ -4595,7 +4710,7 @@
           (km === 0 ? '<p class="note">مفيش بيانات بنزين/مسافة اليوم — سجّل مشوار من «مشوار جديد» (GPS أو يدوي أو بالمناطق)، أو سجّل تعبئة من «بنزين»، والتقرير هيحسب البنزين لوحده. باقي التقرير شغال عادي.</p>' :
             '<p class="muted">طريقة حساب البنزين: ' + (fuelMethod === 'actual' ? 'من تعبئاتك الفعلية — ' + esc(fuelNote) + '، وبتتقسم على الأيام لحد التعبئة الجاية.' : 'تقديري من سعر اللتر والاستهلاك — سجّل تعبئة تانية عشان نحسبها من فلوسك الفعلية.') + '</p>') +
           '<h3>التحصيل (COD)</h3>' +
-          '<div class="kv"><span>المفروض تستلم اليوم (إجمالي تحصيل شحنات اليوم)</span><b>' + fmt(toCollectDay) + ' جنيه</b></div>' +
+          '<div class="kv"><span>المفروض تستلم اليوم (المسلّم فقط)</span><b>' + fmt(toCollectDay) + ' جنيه</b></div>' +
           '<div class="kv"><span>اتحصّل من العملاء</span><b>' + fmt(codCollected) + ' جنيه</b></div>' +
           '<div class="kv"><span>اتسلّم للي فوقك (تسليم فلوس)</span><b>' + fmt(handovers) + ' جنيه</b></div>' +
           '<div class="kv"><span><b>المفروض يورّد (لسه معاك)</b></span><b>' + fmt(codToRemit) + ' جنيه</b></div>' +
@@ -4937,8 +5052,8 @@
           ? '<p class="note ok">✅ Supabase متوصّل — المزامنة شغالة لما النت يرجع.</p>'
           : '<p class="note">⚠️ <b>وضع محلي فقط:</b> Supabase مش متوصّل لسه — البيانات على موبايلك بس، ونفس الحساب على موبايل تاني مش هيشوف نفس البيانات لحد ما توصّله. الطريقة في README (مشروع مجاني + schema.sql + حط الـ URL والـ key في config.js).</p>') +
         (supabaseConfigured()
-          ? '<p>بانتظار المزامنة: <b>' + items.length + ' سجل</b> • الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>'
-          : '<p>سجلات محفوظة على موبايلك: <b>' + items.length + '</b> (حساب الأدمن والإعدادات اللي بيتعملوا لوحدهم) — هتتزامن لوحدها أول ما توصّل Supabase. الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>') +
+          ? '<p>بانتظار المزامنة: <b>' + realOutboxCount(items) + ' سجل</b> • الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>'
+          : '<p>سجلات محفوظة على موبايلك: <b>' + realOutboxCount(items) + '</b> — هتتزامن لوحدها أول ما توصّل Supabase. الحالة: ' + (navigator.onLine ? 'متصل بالنت' : 'أوفلاين') + '</p>') +
         '<button type="button" class="btn btn-block" id="sync-now-btn">🔄 زامن دلوقتي</button>' +
         '<button type="button" class="btn btn-block" id="pull-now-btn">⬇️ حدّث من السيرفر</button>' +
         (lastSyncError ? '<p class="note err">⚠️ آخر خطأ في المزامنة: ' + esc(String(lastSyncError).slice(0, 160)) + '</p>' : '') +
@@ -5249,12 +5364,57 @@
     if (clearBtn && !clearBtn.dataset.bound) { clearBtn.dataset.bound = '1'; clearBtn.addEventListener('click', clearManualTrip); }
   }
 
+  /* ---------- جولة 15 — بند 1+2: شاشة تأكيد التسجيل + رفعه فوراً ----------
+     بعد "اعمل الحساب": شاشة تأكيد كبيرة بدل الرجوع للرئيسية من غير
+     رسالة، وزرار "رجوع لتسجيل الدخول". والتسجيل بيترفع للسيرفر فوراً
+     من غير ما المستخدم يسجل دخول — ولو مفيش نت، رسالة واضحة ومحاولة
+     تلقائية كل 20 ثانية (لحد 10 مرات) لحد ما يوصل. */
+  function resetRegisterView() {
+    var form = $('#register-form'); if (form) form.hidden = false;
+    var done = $('#register-done'); if (done) done.hidden = true;
+    var msg = $('#register-msg'); if (msg) { msg.textContent = ''; msg.className = 'form-msg'; }
+    var sug = $('#register-suggest'); if (sug) sug.textContent = '';
+  }
+  function showRegisterDone(name) {
+    var form = $('#register-form'); if (form) form.hidden = true;
+    var done = $('#register-done'); if (done) done.hidden = false;
+    setRegisterSyncStatus(null);
+  }
+  function setRegisterSyncStatus(ok) {
+    var el = $('#register-sync-status'); if (!el) return;
+    if (ok === null) { el.textContent = '⏳ بنرفع طلبك للسيرفر…'; el.className = 'form-msg'; }
+    else if (ok) { el.textContent = '✅ الطلب وصل للسيرفر — إسلام هيشوفه ويفعّله.'; el.className = 'form-msg ok'; }
+    else { el.textContent = 'الطلب اتحفظ على موبايلك ولسه موصلش، هيتبعت أول ما النت يرجع.'; el.className = 'form-msg'; }
+  }
+  function registrationUploaded(username) {
+    return dbGetAll('outbox').then(function (items) {
+      return !items.some(function (it) { return it.table === 'users' && it.record && normalizeUsername(it.record.username || '') === normalizeUsername(username); });
+    });
+  }
+  var regRetryCount = 0;
+  function retryRegistrationSync(username) {
+    if (regRetryCount >= 10) return;
+    regRetryCount++;
+    setTimeout(function () {
+      syncOutbox({ silent: true }).then(function () { return registrationUploaded(username); }).then(function (ok) {
+        var done = $('#register-done');
+        if (ok) { regRetryCount = 0; if (done && !done.hidden) setRegisterSyncStatus(true); }
+        else { if (done && !done.hidden) setRegisterSyncStatus(false); retryRegistrationSync(username); }
+      });
+    }, 20000);
+  }
+
   /* ============================================================
      ربط النماذج والأزرار
      ============================================================ */
   function bindForms() {
     // حساب الأدمن بيتعمل لوحده أول مرة (شوف ensureMainAdmin) —
     // مفيش شاشة إعداد أول مرة، واللي واقف عليه بس إنه يغيّر كلمة السر.
+
+    // جولة 15 — بند 4: زرار مزامنة يدوي في الرئيسية (والشارة نفسها
+    // في الهيدر بتعمل كده من زمان — شوف آخر bindForms).
+    var hsb = $('#home-sync-btn');
+    if (hsb) hsb.addEventListener('click', function () { syncOutbox().then(function () { renderDashboard(); }); });
 
     // دخول
     $('#login-form').addEventListener('submit', function (e) {
@@ -5283,9 +5443,17 @@
         sug.textContent = '';
         // الحساب الجديد بيستنى التفعيل: الأدمن بيفعّله ويحطه تحت حد
         return createUserRecord({ name: name, username: username, password: pw, role: 'courier', parent_id: null, active: false }).then(function () {
-          msg.textContent = '✅ حسابك اتعمل يا ' + name + ' — استنى الأدمن (إسلام) يفعّله ويحطك تحت حد، وبعدها ادخل بنفس اسم المستخدم وكلمة السر.'; msg.className = 'form-msg ok';
           e.target.reset();
-          setTimeout(function () { showScreen('landing'); }, 1500);
+          showRegisterDone(name);
+          // جولة 15 — بند 2: ارفع التسجيل للسيرفر فوراً من غير دخول.
+          // السبب الجذري: قبل كده مفيش أي مزامنة كانت بتحصل قبل الدخول
+          // (الدخول نفسه هو اللي كان بيرفع)، والحساب غير المفعّل
+          // مبيقدرش يدخل أصلاً — فالتسجيل كان بيفضل محلي لحد ما ييجي
+          // دوره في المزامنة الدورية (دقيقة) أو يتقفل المتصفح قبلها.
+          syncOutbox({ silent: true }).then(function () { return registrationUploaded(username); }).then(function (ok) {
+            setRegisterSyncStatus(ok);
+            if (!ok) retryRegistrationSync(username);
+          });
         });
       });
     });
@@ -5297,6 +5465,10 @@
       // 52) الحقول اللي عليها نجمة لازم تتملى — مفيش تسجيل من غيرها
       if (!validateRequiredFields(e.target, msg)) return;
       var name = $('#p-name').value.trim(), address = $('#p-address').value.trim();
+      // جولة 15 — بند 9: التليفون أرقام بس، 11 رقم بيبدأ بـ 01
+      var phoneRaw = ($('#p-phone').value || '').trim();
+      if (phoneRaw && !isValidEgyptPhone(phoneRaw)) { var pp = $('#p-phone'); if (pp) pp.classList.add('field-err'); msg.textContent = 'رقم التليفون لازم ١١ رقم'; msg.className = 'form-msg err'; return; }
+      var pp2 = $('#p-phone'); if (pp2) pp2.classList.remove('field-err');
       var total = num($('#p-total').value, null);
       if (total == null || total <= 0) { var pt = $('#p-total'); if (pt) pt.classList.add('field-err'); msg.textContent = 'اكتب إجمالي مبلغ الشحنة (أكبر من صفر).'; msg.className = 'form-msg err'; return; }
       var center = $('#p-center').value, village = $('#p-village').value;
@@ -5813,7 +5985,9 @@
       dbClearAll().then(function () {
         setSessionId(''); currentUser = null;
         alert('اتمسح كل حاجة — هتبدأ من الأول.');
-        ensureMainAdmin().then(function () { showScreen('landing'); });
+        // جولة 15 — بند 3: بعد المسح مبيتعملش أدمن محلي — الأدمن
+        // بيرجع من السيرفر لو النت شغال، أو من الدخول بعد كده.
+        fetchRemoteUsers().then(function () { showScreen('landing'); });
       });
     });
   }

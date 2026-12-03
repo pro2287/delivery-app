@@ -654,3 +654,7 @@ table.report tr.total td { font-weight: 900; font-size: 17px; background: #fff; 
 }
 .gear-menu button:last-child { border-bottom: none; }
 .gear-menu button:active { background: #e6f4f2; }
+
+/* جولة 15 — بند 13: عداد اليوم بالتاريخ فوق كروت الرئيسية */
+.day-counter { text-align: center; margin: 10px 0 4px; font-size: 19px; }
+.day-counter .muted { font-size: 15px; margin-top: 2px; }

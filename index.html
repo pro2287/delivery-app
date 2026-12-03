@@ -113,6 +113,12 @@
         <p id="register-suggest" class="form-msg" role="status" aria-live="polite"></p>
         <button type="submit" class="btn btn-block">اعمل الحساب</button>
       </form>
+      <div id="register-done" class="card" hidden>
+        <h3>✅ تم إرسال طلبك</h3>
+        <p>تم إرسال طلبك. إسلام هيفعّل حسابك، ادخل بعد شوية.</p>
+        <p id="register-sync-status" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="button" class="btn btn-block" data-goto="login">رجوع لتسجيل الدخول</button>
+      </div>
       <p class="muted">بعد ما تعمل الحساب، الأدمن (إسلام) هيفعّله ويحطك تحت حد، وبعدها تدخل بنفس اسم المستخدم وكلمة السر.</p>
     </section>
 
@@ -128,6 +134,7 @@
           <label for="dash-date">التاريخ</label>
           <input type="date" id="dash-date" name="date" lang="ar">
         </div>
+        <div id="dash-day-counter"></div>
         <div class="stat-grid" id="dash-stats"></div>
         <div id="dash-money"></div>
         <p id="reminder-msg" class="form-msg" role="status" aria-live="polite"></p>
@@ -136,6 +143,8 @@
           <p class="muted">لو لسه فيه شحنات معلقة آخر اليوم، المنبّه يفكّرك.</p>
           <button type="button" class="btn btn-block" id="backup-btn">💾 نسخة احتياطية</button>
           <p class="muted">نزّل كل بياناتك (شحنات وعملاء وحسابات) في ملف على موبايلك. كده كده كل حاجة بتتسجل أونلاين لما يفتح نت، بس النسخة دي احتياطي معاك.</p>
+          <button type="button" class="btn btn-secondary btn-block" id="home-sync-btn">🔄 زامن دلوقتي</button>
+          <p class="muted">ارفع شغلك للسيرفر ونزّل الجديد — من غير ما تستنى.</p>
         </div>
       </div>
     </section>
@@ -221,7 +230,7 @@
       <button type="button" class="back-link" data-goto="home">← رجوع للرئيسية</button>
       <h2>➕ إضافة شحنة</h2>
       <form id="parcel-form" class="card" novalidate>
-        <div>
+        <div id="p-governorate-wrap" hidden>
           <label for="p-governorate">المحافظة</label>
           <select id="p-governorate" name="governorate">
             <option value="المنوفية" selected>المنوفية</option>
@@ -776,6 +785,16 @@
         </div>
         <div id="account-output"></div>
       </div>
+      <div class="card">
+        <h3>💸 مصاريفي</h3>
+        <div class="home-grid">
+          <button type="button" class="home-btn" data-goto="trip"><span class="ico">🛣️</span><span class="label">مشوار GPS</span><span class="sub">تتبع وكيلومترات</span></button>
+          <button type="button" class="home-btn" data-goto="fuel"><span class="ico">⛽</span><span class="label">تعبئة بنزين</span><span class="sub">سجّل تعبئة</span></button>
+          <button type="button" class="home-btn" data-goto="expenses"><span class="ico">🔧</span><span class="label">مصروف وصيانة</span><span class="sub">زيت، كاوتش، تصليح</span></button>
+          <button type="button" class="home-btn" data-goto="vehicle"><span class="ico">🏍️</span><span class="label">مركبتي والتكاليف</span><span class="sub">بنزين وصيانة وإهلاك</span></button>
+          <button type="button" class="home-btn" data-goto="scan"><span class="ico">📷</span><span class="label">مسح باركود</span><span class="sub">استلم بالكاميرا</span></button>
+        </div>
+      </div>
     </section>
 
     <!-- ===== تقرير: يوم واحد أو من فترة لـ فترة + تنزيل ===== -->
@@ -895,7 +914,7 @@
           <label for="ce-phone">رقم التليفون <span class="req-star">*</span></label>
           <input type="tel" id="ce-phone" name="phone" inputmode="tel" dir="ltr" style="text-align:right" required>
         </div>
-        <div>
+        <div id="ce-governorate-wrap" hidden>
           <label for="ce-governorate">المحافظة</label>
           <select id="ce-governorate" name="governorate">
             <option value="المنوفية" selected>المنوفية</option>
